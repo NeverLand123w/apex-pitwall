@@ -1,37 +1,40 @@
 export type WeatherScenario = "DRY" | "SHOWER" | "STORM";
 
-/**
- * Randomized Dynamic Weather System:
- * - 55% Dry Clear Skies (no rain at all)
- * - 30% Passing Shower (random arrival time, moderate rain)
- * - 15% Heavy Storm (random arrival time, soaking wet track)
- * - Track stays wet & slippery for ~65s AFTER rain stops (realistic drying phase!)
- */
+function makePrng(seed: number): () => number {
+  let s = Math.abs(Math.floor(seed)) % 2147483647;
+  if (s <= 0) s = 1337;
+  return () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+}
+
 export class WeatherSystem {
   private elapsedSec = 0;
   scenario: WeatherScenario = "DRY";
   forecastLabel: "CLEAR SKIES" | "SHOWER POSSIBLE" | "STORM WARNING" = "CLEAR SKIES";
 
-  rainIntensity = 0; // 0..1 active rainfall
-  trackWetness = 0;  // 0..1 standing water on asphalt (lingers after rain stops!)
+  rainIntensity = 0;
+  trackWetness = 0;
 
-  private stormStartSec = 9999;
-  private stormPeakSec = 9999;
-  private stormEndSec = 9999;
+  private stormStartSec = 99999;
+  private stormPeakSec = 99999;
+  private stormEndSec = 99999;
   private peakIntensity = 0;
 
-  constructor() {
-    this.reset();
+  constructor(seed?: number) {
+    this.reset(seed);
   }
 
-  reset(): void {
+  reset(seed?: number): void {
     this.elapsedSec = 0;
     this.rainIntensity = 0;
     this.trackWetness = 0;
 
-    const roll = Math.random();
+    const rand = seed ? makePrng(seed) : Math.random;
+    const roll = rand();
+
     if (roll < 0.55) {
-      // 55% completely dry race
       this.scenario = "DRY";
       this.forecastLabel = "CLEAR SKIES";
       this.stormStartSec = 99999;
@@ -39,20 +42,18 @@ export class WeatherSystem {
       this.stormEndSec = 99999;
       this.peakIntensity = 0;
     } else if (roll < 0.85) {
-      // 30% passing shower at a random point in the race (50s..150s)
       this.scenario = "SHOWER";
       this.forecastLabel = "SHOWER POSSIBLE";
-      this.stormStartSec = 50 + Math.random() * 100;
-      this.stormPeakSec = this.stormStartSec + 28;
-      this.stormEndSec = this.stormPeakSec + 36;
+      this.stormStartSec = 55 + rand() * 110;
+      this.stormPeakSec = this.stormStartSec + 30;
+      this.stormEndSec = this.stormPeakSec + 40;
       this.peakIntensity = 0.65;
     } else {
-      // 15% heavy monsoon downpour (35s..115s)
       this.scenario = "STORM";
       this.forecastLabel = "STORM WARNING";
-      this.stormStartSec = 35 + Math.random() * 80;
-      this.stormPeakSec = this.stormStartSec + 32;
-      this.stormEndSec = this.stormPeakSec + 55;
+      this.stormStartSec = 40 + rand() * 90;
+      this.stormPeakSec = this.stormStartSec + 34;
+      this.stormEndSec = this.stormPeakSec + 58;
       this.peakIntensity = 1.0;
     }
   }
@@ -74,10 +75,8 @@ export class WeatherSystem {
     this.rainIntensity = this.sampleRainAt(this.elapsedSec);
 
     if (this.rainIntensity > 0.04) {
-      // Standing water builds quickly during rain
       this.trackWetness = Math.min(1, this.trackWetness + this.rainIntensity * 0.08 * dt);
     } else if (this.trackWetness > 0) {
-      // Realistic post-rain after-effect: track stays wet & dries slowly over ~65 seconds!
       this.trackWetness = Math.max(0, this.trackWetness - 0.015 * dt);
     }
   }

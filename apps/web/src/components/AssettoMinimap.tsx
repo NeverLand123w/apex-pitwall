@@ -18,6 +18,7 @@ interface AssettoMinimapProps {
   carX: number;
   carY: number;
   carAngle: number;
+  nearestSampleIndex: number;
   playerColor: string;
   rivals: MinimapDot[];
   mode: MinimapMode;
@@ -29,24 +30,24 @@ export function AssettoMinimap({
   carX,
   carY,
   carAngle,
+  nearestSampleIndex,
   playerColor,
   rivals,
   mode,
   onCycleMode,
 }: AssettoMinimapProps) {
-  const [zoomSpan, setZoomSpan] = useState(1150);
+  const [zoomSpan, setZoomSpan] = useState(1250);
 
   const { fullViewBox, mainPoints, pitPoints, amberCornerPath, redCornerPath, sfPt, pitBoxPt } =
     useMemo(() => {
       const xs = track.samples.map((s) => s.x);
       const ys = track.samples.map((s) => s.y);
-      const pad = 340;
+      const pad = 420;
       const minX = Math.min(...xs) - pad;
       const maxX = Math.max(...xs) + pad;
       const minY = Math.min(...ys) - pad;
       const maxY = Math.max(...ys) + pad;
 
-      // Batch all corner segments into just TWO lightweight SVG <path> strings!
       let amberD = "";
       let redD = "";
       const n = track.samples.length;
@@ -54,9 +55,9 @@ export function AssettoMinimap({
         const s = track.samples[i];
         const next = track.samples[(i + 2) % n];
         const curv = Math.abs(s.curvature);
-        if (curv >= 0.045) {
+        if (curv >= 0.042) {
           redD += `M${s.x.toFixed(0)} ${s.y.toFixed(0)}L${next.x.toFixed(0)} ${next.y.toFixed(0)}`;
-        } else if (curv >= 0.028) {
+        } else if (curv >= 0.024) {
           amberD += `M${s.x.toFixed(0)} ${s.y.toFixed(0)}L${next.x.toFixed(0)} ${next.y.toFixed(0)}`;
         }
       }
@@ -71,6 +72,24 @@ export function AssettoMinimap({
         pitBoxPt: track.pitBoxPoint,
       };
     }, [track]);
+
+  const upcomingCallout = useMemo(() => {
+    const n = track.samples.length;
+    let peak = 0;
+    let peakSigned = 0;
+    for (let k = 4; k <= 18; k++) {
+      const c = track.samples[(nearestSampleIndex + k) % n].curvature;
+      if (Math.abs(c) > peak) {
+        peak = Math.abs(c);
+        peakSigned = c;
+      }
+    }
+    const dir = peakSigned > 0 ? "RIGHT ↱" : "LEFT ↰";
+    if (peak >= 0.05) return { label: `HAIRPIN ${dir}`, tone: "text-red-400" };
+    if (peak >= 0.032) return { label: `TIGHT ${dir}`, tone: "text-amber-300" };
+    if (peak >= 0.018) return { label: `FAST ${dir}`, tone: "text-emerald-300" };
+    return { label: "FLAT OUT ↑", tone: "text-zinc-400" };
+  }, [track, nearestSampleIndex]);
 
   if (mode === "HIDDEN") {
     return (
@@ -87,35 +106,35 @@ export function AssettoMinimap({
   const followViewBox = `${-zoomSpan} ${-zoomSpan * 1.15} ${zoomSpan * 2} ${zoomSpan * 1.75}`;
 
   return (
-    <div className="absolute bottom-4 left-4 z-20 w-56 overflow-hidden rounded-xl border border-zinc-800/90 bg-zinc-950/85 font-mono shadow-2xl backdrop-blur-md">
+    <div className="absolute bottom-4 left-4 z-20 w-60 overflow-hidden rounded-xl border border-zinc-800/90 bg-zinc-950/85 font-mono shadow-2xl backdrop-blur-md">
       <div className="flex items-center justify-between border-b border-zinc-800/80 px-2.5 py-1.5 text-[10px]">
         <button
           onClick={onCycleMode}
           className="font-bold tracking-wider text-zinc-200 hover:text-emerald-400"
           title="Switch Minimap Mode (N)"
         >
-          {mode === "FOLLOW" ? "RADAR • CAR-UP (N)" : "CIRCUIT • FULL (N)"}
+          {mode === "FOLLOW" ? "RADAR (N)" : "CIRCUIT (N)"}
         </button>
 
-        {mode === "FOLLOW" ? (
+        <span className={`font-black tracking-wider ${upcomingCallout.tone}`}>
+          {upcomingCallout.label}
+        </span>
+
+        {mode === "FOLLOW" && (
           <div className="flex items-center gap-1">
             <button
-              onClick={() => setZoomSpan((z) => Math.max(650, z - 200))}
+              onClick={() => setZoomSpan((z) => Math.max(700, z - 200))}
               className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-bold text-zinc-200 hover:bg-zinc-700"
-              title="Zoom In"
             >
               +
             </button>
             <button
-              onClick={() => setZoomSpan((z) => Math.min(2000, z + 200))}
+              onClick={() => setZoomSpan((z) => Math.min(2400, z + 200))}
               className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-bold text-zinc-200 hover:bg-zinc-700"
-              title="Zoom Out"
             >
               −
             </button>
           </div>
-        ) : (
-          <span className="text-[9px] text-zinc-500">CLICK MAP</span>
         )}
       </div>
 
@@ -130,7 +149,7 @@ export function AssettoMinimap({
                 strokeWidth="44"
                 strokeLinecap="round"
               />
-              <circle cx={pitBoxPt.x} cy={pitBoxPt.y} r="42" fill="#facc15" />
+              <circle cx={pitBoxPt.x} cy={pitBoxPt.y} r="44" fill="#facc15" />
 
               <polygon
                 points={mainPoints}
@@ -152,7 +171,7 @@ export function AssettoMinimap({
                   d={amberCornerPath}
                   fill="none"
                   stroke="#f59e0b"
-                  strokeWidth="36"
+                  strokeWidth="38"
                   strokeLinecap="round"
                 />
               )}
@@ -161,12 +180,12 @@ export function AssettoMinimap({
                   d={redCornerPath}
                   fill="none"
                   stroke="#ef4444"
-                  strokeWidth="36"
+                  strokeWidth="38"
                   strokeLinecap="round"
                 />
               )}
 
-              <circle cx={sfPt.x} cy={sfPt.y} r="36" fill="#ffffff" />
+              <circle cx={sfPt.x} cy={sfPt.y} r="38" fill="#ffffff" />
 
               {rivals.map((r) => (
                 <circle
@@ -198,23 +217,23 @@ export function AssettoMinimap({
               points={pitPoints}
               fill="none"
               stroke="#52525b"
-              strokeWidth="85"
+              strokeWidth="105"
               strokeLinecap="round"
             />
-            <circle cx={pitBoxPt.x} cy={pitBoxPt.y} r="95" fill="#facc15" />
+            <circle cx={pitBoxPt.x} cy={pitBoxPt.y} r="120" fill="#facc15" />
 
             <polygon
               points={mainPoints}
               fill="none"
               stroke="#3f3f46"
-              strokeWidth="170"
+              strokeWidth="210"
               strokeLinejoin="round"
             />
             <polygon
               points={mainPoints}
               fill="none"
               stroke="#d4d4d8"
-              strokeWidth="36"
+              strokeWidth="44"
               strokeLinejoin="round"
             />
 
@@ -223,7 +242,7 @@ export function AssettoMinimap({
                 d={amberCornerPath}
                 fill="none"
                 stroke="#f59e0b"
-                strokeWidth="55"
+                strokeWidth="70"
                 strokeLinecap="round"
               />
             )}
@@ -232,35 +251,32 @@ export function AssettoMinimap({
                 d={redCornerPath}
                 fill="none"
                 stroke="#ef4444"
-                strokeWidth="55"
+                strokeWidth="70"
                 strokeLinecap="round"
               />
             )}
 
-            <circle cx={sfPt.x} cy={sfPt.y} r="80" fill="#ffffff" />
+            <circle cx={sfPt.x} cy={sfPt.y} r="105" fill="#ffffff" />
 
             {rivals.map((r) => (
-              <g key={r.id} transform={`translate(${r.x}, ${r.y})`}>
-                <circle r="105" fill={r.color} stroke="#09090b" strokeWidth="26" />
-                <text
-                  y="-140"
-                  textAnchor="middle"
-                  fill="#e4e4e7"
-                  fontSize="140"
-                  fontWeight="bold"
-                >
-                  {r.name.slice(0, 3)}
-                </text>
-              </g>
+              <circle
+                key={r.id}
+                cx={r.x}
+                cy={r.y}
+                r="115"
+                fill={r.color}
+                stroke="#09090b"
+                strokeWidth="28"
+              />
             ))}
 
             <circle
               cx={carX}
               cy={carY}
-              r="140"
+              r="165"
               fill={playerColor}
               stroke="#ffffff"
-              strokeWidth="38"
+              strokeWidth="42"
             />
           </svg>
         )}

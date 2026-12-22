@@ -1,5 +1,5 @@
 import type { SurfaceType } from "@apex/shared";
-import type { BuiltTrack } from "./tracks/apexCircuit";
+import type { BuiltTrack } from "./tracks/circuits";
 
 export interface SurfaceQueryResult {
   surface: SurfaceType;
