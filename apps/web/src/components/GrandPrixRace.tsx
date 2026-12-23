@@ -8,7 +8,11 @@ import {
   type RemoteCarBroadcast,
   type TyreCompound,
 } from "@apex/shared";
-import { buildTrackById, type TrackId } from "@/engine/tracks/circuits";
+import {
+  buildTrackById,
+  getPitBoxForSlot,
+  type TrackId,
+} from "@/engine/tracks/circuits";
 import { GameLoop } from "@/engine/gameLoop";
 import { InputManager } from "@/engine/input";
 import {
@@ -97,6 +101,7 @@ interface HudSnapshot {
   chassisDamage: number;
   retiredDNF: boolean;
   hydroplaning: boolean;
+  pitGhosted: boolean;
   surface: string;
   inPitLane: boolean;
   inPitBox: boolean;
@@ -128,8 +133,9 @@ const TYRE_CHOICES: { id: TyreCompound | "KEEP"; label: string; desc: string; bo
   { id: "WET", label: "WET", desc: "+2.2s • Full Rain & Standing Water", border: "border-sky-400 text-sky-300" },
 ];
 
-const face = Saira_Semi_Condensed({ subsets: ["latin"], weight: ["500", "600", "700"] });
+const FIA_POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 
+const face = Saira_Semi_Condensed({ subsets: ["latin"], weight: ["500", "600", "700"] });
 const PANEL = "rounded-md bg-[#12161c]/90 ring-1 ring-white/10";
 const MUTED = "text-[#8a94a3]";
 
@@ -219,12 +225,12 @@ function Tower({ hud }: { hud: HudSnapshot }) {
 
       <div className="flex justify-between border-t border-white/10 px-3 py-1.5 text-xs">
         <span className={fia.trackLimitStrikes >= 3 ? "text-[#e5383b]" : MUTED}>
-          Track limits {fia.trackLimitStrikes}/3
+          Limits {fia.trackLimitStrikes}/3
         </span>
-        {fia.fiaPenaltySec > 0 && <span className="text-[#e5383b]">Penalty +{fia.fiaPenaltySec}s</span>}
+        {fia.fiaPenaltySec > 0 && <span className="text-[#e5383b]">+{fia.fiaPenaltySec}s</span>}
         {fia.mandatoryPitStops > 0 && (
           <span className={fia.fiaPitCompliant ? "text-[#2fbf71]" : "text-[#f2b600]"}>
-            {fia.fiaPitCompliant ? "Pit rule met" : "Stop required"}
+            {fia.fiaPitCompliant ? "Pit OK" : "Pit req"}
           </span>
         )}
       </div>
@@ -234,7 +240,6 @@ function Tower({ hud }: { hud: HudSnapshot }) {
 
 const Btn = ({ onClick, children, k, off }: { onClick: () => void; children: ReactNode; k?: string; off?: boolean }) => (
   <button
-    // keeps focus off the button, so Space (ERS) can't re-trigger it
     onMouseDown={(e) => e.preventDefault()}
     onClick={onClick}
     className={`flex h-9 items-center gap-2 px-3 text-sm hover:bg-white/10 focus-visible:outline focus-visible:outline-2 ${off ? MUTED : ""}`}
@@ -263,7 +268,6 @@ function Toolbar(p: RaceHudProps) {
   );
 }
 
-// One message slot, so banners never stack over the road
 function Messages({ hud, notice }: { hud: HudSnapshot; notice: Notice | null }) {
   const lights = hud.fia.startPhase === "LIGHTS";
   return (
@@ -311,7 +315,6 @@ function Cockpit({ hud }: { hud: HudSnapshot }) {
       </div>
 
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-5">
-        {/* Tyres laid out as they sit on the car */}
         <div className="flex items-center gap-3">
           <div className="grid grid-cols-2 gap-x-3 gap-y-1">
             {hud.tyreWear.map((wear, i) => (
@@ -422,11 +425,8 @@ export function GrandPrixRace({
     setMinimapMode((m) => (m === "FOLLOW" ? "FULL" : m === "FULL" ? "HIDDEN" : "FOLLOW"));
 
   const handleToggleMenu = () => {
-    if (isMultiplayer) {
-      setPaused((prev) => !prev);
-    } else if (loopRef.current) {
-      setPaused(loopRef.current.togglePause());
-    }
+    if (isMultiplayer) setPaused((prev) => !prev);
+    else if (loopRef.current) setPaused(loopRef.current.togglePause());
   };
 
   const showStewardMessage = (
@@ -440,11 +440,15 @@ export function GrandPrixRace({
     }, 4200);
   };
 
+  const minimapTrack = useMemo(() => buildTrackById(trackId), [trackId]);
+  const personalPitBox = useMemo(
+    () => getPitBoxForSlot(minimapTrack, gridSlot),
+    [minimapTrack, gridSlot]
+  );
+
   const handleTowToGarage = () => {
     const fiaState = fiaRef.current?.getState();
-    if (!physicsRef.current || !fiaState || fiaState.startPhase !== "GO" || fiaState.disqualifiedDSQ) {
-      return;
-    }
+    if (!physicsRef.current || !fiaState || fiaState.startPhase !== "GO") return;
 
     physicsRef.current.towToPitBox();
     setPitMenuOpen(false);
@@ -495,8 +499,6 @@ export function GrandPrixRace({
     }, 50);
   };
 
-  const minimapTrack = useMemo(() => buildTrackById(trackId), [trackId]);
-
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -524,12 +526,15 @@ export function GrandPrixRace({
     weatherRef.current = weather;
 
     let impactShake = 0;
+    let pitExitGhostUntil = 0;
     const triggerImpactFlash = () => {
       setImpactFlash(true);
       setTimeout(() => setImpactFlash(false), 260);
     };
 
     onRegisterGotHitHandler?.((hit) => {
+      // Ignore incoming collision knocks while ghosted in pit lane / pit exit
+      if (physics.inPitLane || pitLockedRef.current || Date.now() < pitExitGhostUntil) return;
       physics.vx *= 0.58;
       physics.vy *= 0.58;
       physics.applyCollisionImpulse(
@@ -565,7 +570,7 @@ export function GrandPrixRace({
       else if (e.code === "KeyL") setRacingLineOn(renderer3d.toggleRacingLine());
       else if (e.code === "KeyN") cycleMinimapMode();
       else if (e.code === "KeyY" && !isMultiplayer) {
-        const surf = detectSurface(physics.x, physics.y, track);
+        const surf = detectSurface(physics.x, physics.y, track, physics.personalPitBox);
         rivals.deploySafetyCar("TRACK INCIDENT", surf.nearestSampleIndex);
         audio.playWarningBeep();
         showStewardMessage(
@@ -579,11 +584,8 @@ export function GrandPrixRace({
 
     const input = new InputManager({
       onPausePressed: () => {
-        if (isMultiplayer) {
-          setPaused((prev) => !prev);
-        } else if (loopRef.current) {
-          setPaused(loopRef.current.togglePause());
-        }
+        if (isMultiplayer) setPaused((prev) => !prev);
+        else if (loopRef.current) setPaused(loopRef.current.togglePause());
       },
     });
     input.attach();
@@ -591,7 +593,8 @@ export function GrandPrixRace({
     let hudTick = 0;
     let netTick = 0;
     let offTrackDurationSec = 0;
-    let wasInPitLane = false;
+    let pitLaneTimeSec = 0;
+    let pitSpeedPenIssued = false;
     let lastStrikeAt = 0;
     let scSpeedViolationSec = 0;
     let prevScPhase: SafetyCarPhase = "NONE";
@@ -601,28 +604,55 @@ export function GrandPrixRace({
       (dt) => {
         const rawCtrl = input.getInput();
         const fiaPre = fia.getState();
-        const raceHalted = fiaPre.finished || fiaPre.disqualifiedDSQ;
+        const raceHalted = fiaPre.finished;
 
         const ctrl =
           (isMultiplayer && pausedRef.current) || raceHalted
             ? {
-                throttle: false,
-                brake: Math.abs(physics.speed) > 15,
-                steerLeft: false,
-                steerRight: false,
-                ersBoost: false,
-                pitRequest: false,
-              }
+              throttle: false,
+              brake: Math.abs(physics.speed) > 15,
+              steerLeft: false,
+              steerRight: false,
+              ersBoost: false,
+              pitRequest: false,
+            }
             : rawCtrl;
 
         const raceStarted = fiaPre.startPhase === "GO";
         impactShake = Math.max(0, impactShake - dt * 2.8);
 
+        // Pit ghosting + 3.5s safe pit-exit ghosting (extends if still overlapping another car!)
+        const inPitNow = physics.inPitLane || pitLockedRef.current;
+        if (inPitNow) {
+          pitExitGhostUntil = Date.now() + 3500;
+        }
+        let overlappingAnyCar = false;
+        if (!inPitNow && Date.now() < pitExitGhostUntil) {
+          for (const r of remoteRacersRef.current) {
+            if (r.id !== "safety-car" && Math.hypot(physics.x - r.x, physics.y - r.y) < 44) {
+              overlappingAnyCar = true;
+            }
+          }
+          for (const a of rivals.cars) {
+            if (a.pitState === "ON_TRACK" && Math.hypot(physics.x - a.x, physics.y - a.y) < 44) {
+              overlappingAnyCar = true;
+            }
+          }
+          if (overlappingAnyCar) pitExitGhostUntil = Date.now() + 800;
+        }
+        const playerGhosted = inPitNow || Date.now() < pitExitGhostUntil;
+
         if (!raceHalted) {
           if (raceStarted) weather.step(dt);
 
-          // 1. Local AI Collisions
-          const carCollisions = rivals.step(physics, dt, raceStarted, weather.trackWetness);
+          // 1. Local AI Collisions (skipped while playerGhosted in pit/exit!)
+          const carCollisions = rivals.step(
+            physics,
+            dt,
+            raceStarted,
+            weather.trackWetness,
+            playerGhosted
+          );
           for (const col of carCollisions) {
             const dmg = physics.applyImpactDamage(col.impactSpeed, Math.random() > 0.5 ? 1 : -1);
             impactShake = Math.min(1, col.impactSpeed / 120);
@@ -637,18 +667,17 @@ export function GrandPrixRace({
                 "red"
               );
               if (!isMultiplayer) {
-                const surf = detectSurface(physics.x, physics.y, track);
+                const surf = detectSurface(physics.x, physics.y, track, physics.personalPitBox);
                 rivals.deploySafetyCar("MULTI-CAR COLLISION", surf.nearestSampleIndex);
               }
             }
           }
 
-          // 2. Solid Collisions Against Remote Friends & Synced AI
-          if (raceStarted && !pitLockedRef.current && !physics.retiredDNF) {
+          // 2. Solid Collisions Against Remote Friends & Synced AI (skipped if either is ghosted!)
+          if (raceStarted && !playerGhosted && !physics.retiredDNF) {
             const nowMs = Date.now();
             for (const remote of remoteRacersRef.current) {
-              if (remote.id === "safety-car") continue;
-              if (remote.inPit && !physics.inPitLane) continue;
+              if (remote.id === "safety-car" || remote.inPit) continue;
               const dx = physics.x - remote.x;
               const dy = physics.y - remote.y;
               const dist = Math.hypot(dx, dy);
@@ -723,20 +752,25 @@ export function GrandPrixRace({
             physics.rpm = ctrl.throttle ? 10200 : 4500;
             fia.update({ x: physics.x, y: physics.y }, { x: physics.x, y: physics.y }, dt);
           } else {
-            const preSpeed = Math.abs(physics.speed);
             physics.step(ctrl, fiaPre.lap, dt, weather.trackWetness);
 
-            // FIA Art. 34.7: Pit Lane Entry Speed Limit
-            if (physics.inPitLane && !wasInPitLane && preSpeed > 250) {
-              fia.addStewardPenalty("Art. 34.7", "PIT LANE SPEEDING", 5);
-              audio.playWarningBeep();
-              showStewardMessage(
-                "FIA ART. 34.7: +5s PIT LANE SPEEDING",
-                "Brake down below 150 km/h before entering the pit lane!",
-                "red"
-              );
+            // 1.5s Braking Grace Period before checking Pit-Lane Speeding (no instant entry penalty!)
+            if (physics.inPitLane) {
+              pitLaneTimeSec += dt;
+              if (pitLaneTimeSec > 1.5 && !pitSpeedPenIssued && Math.abs(physics.speed) > 255) {
+                pitSpeedPenIssued = true;
+                fia.addStewardPenalty("Art. 34.7", "PIT LANE SPEEDING", 5);
+                audio.playWarningBeep();
+                showStewardMessage(
+                  "FIA ART. 34.7: +5s PIT LANE SPEEDING",
+                  "Slow down to pit limiter speed inside the pit lane!",
+                  "red"
+                );
+              }
+            } else {
+              pitLaneTimeSec = 0;
+              pitSpeedPenIssued = false;
             }
-            wasInPitLane = physics.inPitLane;
 
             if (physics.lastImpact) {
               impactShake = Math.min(1, physics.lastImpact.impactSpeed / 110);
@@ -744,17 +778,17 @@ export function GrandPrixRace({
               triggerImpactFlash();
 
               if (!isMultiplayer && physics.lastImpact.impactSpeed > 155) {
-                const surf = detectSurface(physics.x, physics.y, track);
+                const surf = detectSurface(physics.x, physics.y, track, physics.personalPitBox);
                 rivals.deploySafetyCar("BARRIER IMPACT", surf.nearestSampleIndex);
                 showStewardMessage(
                   "HEAVY WALL IMPACT — SAFETY CAR DEPLOYED",
-                  `Wing +${physics.lastImpact.damageAdded}% • Click Tow to Garage if crippled!`,
+                  `Wing +${physics.lastImpact.damageAdded}% • Click Tow to garage if crippled!`,
                   "red"
                 );
               }
             }
 
-            // OFFICIAL FIA ART. 33.3: CORNER CUTTING vs TRACK LIMITS
+            // FIA Art. 33.3: Corner Cutting & Track Limits (penalties stack, no DSQ!)
             const surfNow = physics.lastSurfaceQuery;
             const absSpd = Math.abs(physics.speed);
             const cuttingCorner = Boolean(surfNow?.isCuttingInsideCorner) && absSpd > 65;
@@ -763,7 +797,7 @@ export function GrandPrixRace({
               lastStrikeAt = Date.now();
               offTrackDurationSec = 0;
               fia.invalidateCurrentLap();
-              fia.addStewardPenalty("Art. 33.3", "CORNER CUTTING / GAINING ADVANTAGE", 5);
+              fia.addStewardPenalty("Art. 33.3", "CORNER CUTTING", 5);
               audio.playWarningBeep();
               showStewardMessage(
                 "FIA ART. 33.3: +5s CORNER CUTTING",
@@ -801,7 +835,6 @@ export function GrandPrixRace({
               offTrackDurationSec = Math.max(0, offTrackDurationSec - dt * 2.5);
             }
 
-            // FIA Art. 55.7: Safety Car Speed Delta
             const scNow = rivals.safetyCar.phase;
             if (scNow !== prevScPhase) {
               if (scNow === "IN_THIS_LAP") {
@@ -839,18 +872,20 @@ export function GrandPrixRace({
             const completedLap = fia.update(
               { x: physics.prevX, y: physics.prevY },
               { x: physics.x, y: physics.y },
-              dt
+              dt,
+              physics.inPitLane
             );
             if (completedLap) physics.onLapCompleted();
 
+            // AUTO-OPEN Pit Service menu the moment you slow to a stop inside YOUR yellow box
+            // (no longer requires holding S while stopped!)
             if (
               !physics.retiredDNF &&
               physics.inPitBox &&
-              Math.abs(physics.speed) < 25 &&
-              ctrl.brake &&
+              Math.abs(physics.speed) < 35 &&
               Date.now() > pitCooldownUntilRef.current
             ) {
-              pitCooldownUntilRef.current = Date.now() + 2500;
+              pitCooldownUntilRef.current = Date.now() + 3000;
               const maxWear = Math.max(...physics.tyreWear);
               if (weather.trackWetness > 0.2 && physics.compound !== "WET") {
                 setPitTyreChoice("WET");
@@ -874,15 +909,11 @@ export function GrandPrixRace({
         audio.update({
           rpm: physics.rpm,
           speed: physics.speed,
-          throttle:
-            ctrl.throttle && !pitLockedRef.current && !physics.retiredDNF && !fiaNow.disqualifiedDSQ,
+          throttle: ctrl.throttle && !pitLockedRef.current && !physics.retiredDNF,
           ersActive: physics.ersActive,
           slipAngle: physics.slipAngle,
           surface: physics.surface,
-          paused:
-            (!isMultiplayer && (loopRef.current?.isPaused() ?? false)) ||
-            physics.retiredDNF ||
-            fiaNow.disqualifiedDSQ,
+          paused: (!isMultiplayer && (loopRef.current?.isPaused() ?? false)) || physics.retiredDNF,
         });
 
         netTick++;
@@ -890,7 +921,7 @@ export function GrandPrixRace({
           netTick = 0;
 
           if (onLocalStateEmit) {
-            const surf = detectSurface(physics.x, physics.y, track);
+            const surf = detectSurface(physics.x, physics.y, track, physics.personalPitBox);
             const n = track.samples.length;
             const rel = (surf.nearestSampleIndex - track.startFinishIndex + n) % n;
             const progressScore =
@@ -908,7 +939,7 @@ export function GrandPrixRace({
               lap: fiaNow.lap,
               progressScore,
               pitStopsDone: fiaNow.pitStopsDone,
-              inPit: physics.inPitLane,
+              inPit: playerGhosted, // Broadcast ghosted flag so friends never hit exiting pit cars!
               finished: fiaNow.finished,
               totalRaceMs: fiaNow.totalRaceMs,
             });
@@ -939,7 +970,7 @@ export function GrandPrixRace({
         hudTick++;
         if (hudTick >= 6) {
           hudTick = 0;
-          const surf = detectSurface(physics.x, physics.y, track);
+          const surf = detectSurface(physics.x, physics.y, track, physics.personalPitBox);
           const n = track.samples.length;
           const avgUnitsPerSample = track.totalLength / Math.max(1, n);
 
@@ -1044,6 +1075,7 @@ export function GrandPrixRace({
             chassisDamage: Math.round(physics.chassisDamage),
             retiredDNF: physics.retiredDNF,
             hydroplaning: physics.hydroplaning,
+            pitGhosted: playerGhosted,
             surface: physics.surface,
             inPitLane: physics.inPitLane,
             inPitBox: physics.inPitBox,
@@ -1076,14 +1108,14 @@ export function GrandPrixRace({
               })),
               ...(rivals.safetyCar.phase !== "NONE"
                 ? [
-                    {
-                      id: "safety-car",
-                      name: "SC",
-                      x: rivals.safetyCar.x,
-                      y: rivals.safetyCar.y,
-                      color: "#f59e0b",
-                    },
-                  ]
+                  {
+                    id: "safety-car",
+                    name: "SC",
+                    x: rivals.safetyCar.x,
+                    y: rivals.safetyCar.y,
+                    color: "#f59e0b",
+                  },
+                ]
                 : []),
               ...remoteRacersRef.current.map((r) => ({
                 id: r.id,
@@ -1278,7 +1310,6 @@ export function GrandPrixRace({
       !fia ||
       fia.startPhase !== "GO" ||
       fia.finished ||
-      fia.disqualifiedDSQ ||
       hud.retiredDNF ||
       pitMenuOpen ||
       pitServicing
@@ -1302,7 +1333,7 @@ export function GrandPrixRace({
         key: "WING_DMG",
         level: "critical" as const,
         title: `CAR DAMAGED (WING ${hud.frontWingDamage}% • BODY ${hud.chassisDamage}%)`,
-        detail: "Box for repairs or click Tow to Garage!",
+        detail: "Box for repairs or click Tow to garage!",
       };
     }
     if (hud.trackWetness > 0.22 && hud.compound !== "WET") {
@@ -1366,35 +1397,42 @@ export function GrandPrixRace({
     }
   }, [activeAlert]);
 
-  const canTowNow =
-    fia?.startPhase === "GO" && !pitServicing && !fia.finished && !fia.disqualifiedDSQ;
+  const canTowNow = fia?.startPhase === "GO" && !pitServicing && !fia.finished;
 
   const notice: Notice | null = stewardBanner
     ? {
-        ...stewardBanner,
-        tone: ({ red: "danger", amber: "warn", emerald: "good" } as const)[stewardBanner.tone],
-      }
+      ...stewardBanner,
+      tone: ({ red: "danger", amber: "warn", emerald: "good" } as const)[stewardBanner.tone],
+    }
     : hud && hud.safetyCarPhase !== "NONE"
       ? {
-          tone: "warn",
-          title: hud.safetyCarPhase === "IN_THIS_LAP" ? "Safety car in this lap" : "Safety car deployed",
-          detail: "Stay under 195 km/h. No overtaking.",
-        }
-      : hud?.inPitLane && !pitMenuOpen && !pitServicing && !hud.retiredDNF && !fia?.disqualifiedDSQ
+        tone: "warn",
+        title: hud.safetyCarPhase === "IN_THIS_LAP" ? "Safety car in this lap" : "Safety car deployed",
+        detail: "Stay under 195 km/h. No overtaking.",
+      }
+      : hud?.inPitLane && !pitMenuOpen && !pitServicing && !hud.retiredDNF
         ? {
+          tone: "info",
+          title: "Pit lane (ghosted)",
+          detail: hud.inPitBox
+            ? "Slow to a stop to open pit service."
+            : "Stop inside your yellow YOUR PIT box.",
+        }
+        : hud && !hud.inPitLane && hud.pitGhosted && !pitServicing && !hud.retiredDNF
+          ? {
             tone: "info",
-            title: "Pit limiter on",
-            detail: hud.inPitBox ? "Hold brake (S) to open pit service." : "Stop inside the yellow box.",
+            title: "Safe pit exit (ghosted)",
+            detail: "Rejoining safely — collisions re-enable when clear.",
           }
-        : activeAlert
-          ? { ...activeAlert, tone: activeAlert.level === "critical" ? "danger" : "warn" }
-          : hud?.localYellowFlag
-            ? { tone: "warn", title: "Yellow flag", detail: "Incident ahead." }
-            : fia?.lightsOutFlash
-              ? { tone: "good", title: "Lights out" }
-              : fia?.startPhase === "LIGHTS"
-                ? { tone: "info", title: `Forecast: ${hud?.forecastLabel ?? "clear skies"}` }
-                : null;
+          : activeAlert
+            ? { ...activeAlert, tone: activeAlert.level === "critical" ? "danger" : "warn" }
+            : hud?.localYellowFlag
+              ? { tone: "warn", title: "Yellow flag", detail: "Incident ahead." }
+              : fia?.lightsOutFlash
+                ? { tone: "good", title: "Lights out" }
+                : fia?.startPhase === "LIGHTS"
+                  ? { tone: "info", title: `Forecast: ${hud?.forecastLabel ?? "clear skies"}` }
+                  : null;
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-zinc-950 select-none">
@@ -1410,14 +1448,14 @@ export function GrandPrixRace({
         />
       )}
 
-      {hud && fia?.startPhase === "GO" && !fia.finished && !fia.disqualifiedDSQ && !hud.retiredDNF && (
+      {hud && fia?.startPhase === "GO" && !fia.finished && !hud.retiredDNF && (
         <ProximityArrows blips={hud.proximityBlips} />
       )}
 
       {hud && (
         <RaceHud
           hud={hud}
-          notice={notice}
+          notice={pitServicing ? null : notice}
           muted={muted}
           camera={cameraMode}
           lineOn={racingLineOn}
@@ -1431,7 +1469,6 @@ export function GrandPrixRace({
         />
       )}
 
-      {/* Interactive Assetto-Corsa Co-Driver Minimap */}
       {hud && (
         <AssettoMinimap
           track={minimapTrack}
@@ -1441,6 +1478,7 @@ export function GrandPrixRace({
           nearestSampleIndex={hud.nearestSampleIndex}
           playerColor={playerColor}
           rivals={hud.rivalDots}
+          pitBoxPoint={personalPitBox}
           mode={minimapMode}
           onCycleMode={cycleMinimapMode}
         />
@@ -1492,11 +1530,10 @@ export function GrandPrixRace({
                     <button
                       key={c.id}
                       onClick={() => setPitTyreChoice(c.id)}
-                      className={`rounded border-2 px-2.5 py-2 text-left transition ${
-                        selected
-                          ? `${c.border} bg-zinc-800`
-                          : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700"
-                      }`}
+                      className={`rounded border-2 px-2.5 py-2 text-left transition ${selected
+                        ? `${c.border} bg-zinc-800`
+                        : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700"
+                        }`}
                     >
                       <div className="text-xs font-bold">{c.label}</div>
                       <div className="mt-0.5 text-[9px] text-zinc-400">{c.desc}</div>
@@ -1517,7 +1554,7 @@ export function GrandPrixRace({
                   />
                   <div>
                     <div className="text-xs font-bold text-white">
-                      Refuel Tank ({hud.fuelPct}% 100%)
+                      Refuel Tank ({hud.fuelPct}% → 100%)
                     </div>
                     <div className="text-[10px] text-zinc-400">
                       Time scales dynamically with missing fuel
@@ -1562,49 +1599,8 @@ export function GrandPrixRace({
         </div>
       )}
 
-      {/* Official FIA BLACK FLAG (DISQUALIFIED) Screen */}
-      {fia?.disqualifiedDSQ && (
-        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm">
-          <div className={`w-full max-w-md rounded-md border border-white/20 bg-zinc-950 p-6 text-center ${face.className}`}>
-            <div className="mx-auto mb-3 h-10 w-16 rounded border-2 border-white bg-black" />
-            <p className="text-xs font-bold uppercase text-red-500">
-              Official FIA Stewards Decision
-            </p>
-            <h2 className="mt-1 text-3xl font-bold text-white">BLACK FLAG (DSQ)</h2>
-            <p className="mt-2 text-xs text-zinc-400">
-              Disqualified after accumulating +{fia.fiaPenaltySec}s in FIA Sporting Code penalties.
-            </p>
-            <div className="mt-3 max-h-32 space-y-1 overflow-y-auto rounded-lg bg-[#12161c] p-2 text-left text-[11px] text-red-300">
-              {fia.stewardPenalties.map((p, i) => (
-                <div key={i}>
-                  • {p.article}: +{p.seconds}s {p.reason}
-                </div>
-              ))}
-            </div>
-            <div className="mt-5 flex gap-2">
-              {!isMultiplayer && (
-                <button
-                  onClick={handleRestart}
-                  className="flex-1 rounded-lg bg-red-600 py-2.5 text-sm font-bold text-white hover:bg-red-500"
-                >
-                  Restart Grand Prix
-                </button>
-              )}
-              {onExitToLobby && (
-                <button
-                  onClick={onExitToLobby}
-                  className="flex-1 rounded-lg border border-zinc-700 bg-zinc-800 py-2.5 text-sm font-bold text-zinc-200 hover:bg-zinc-700"
-                >
-                  {isMultiplayer ? "Return Lobby (Host)" : "Change Track"}
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Terminal Crash DNF Screen WITH Return to Garage Button */}
-      {hud?.retiredDNF && !fia?.disqualifiedDSQ && (
+      {hud?.retiredDNF && (
         <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
           <div className={`w-full max-w-md rounded-md border border-red-500/60 bg-[#12161c] p-6 text-center ${face.className}`}>
             <p className="text-xs font-bold uppercase text-red-500">
@@ -1644,7 +1640,7 @@ export function GrandPrixRace({
       )}
 
       {/* Menu / Pause Modal */}
-      {paused && !fia?.finished && !fia?.disqualifiedDSQ && !hud?.retiredDNF && hud && (
+      {paused && !fia?.finished && !hud?.retiredDNF && hud && (
         <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/65 backdrop-blur-xs">
           <div className={`w-full max-w-md rounded-md border border-zinc-700 bg-[#12161c] p-6 ${face.className} text-zinc-100`}>
             <h2 className="text-center text-xl font-bold text-white">
@@ -1660,9 +1656,8 @@ export function GrandPrixRace({
               {hud.standings.map((row) => (
                 <div
                   key={row.id}
-                  className={`flex items-center justify-between rounded px-2 py-1 ${
-                    row.isPlayer ? "bg-red-600/30 font-bold text-white" : "text-zinc-300"
-                  }`}
+                  className={`flex items-center justify-between rounded px-2 py-1 ${row.isPlayer ? "bg-red-600/30 font-bold text-white" : "text-zinc-300"
+                    }`}
                 >
                   <span className="flex items-center gap-2">
                     <span className="w-5 text-zinc-500">P{row.position}</span>
@@ -1713,62 +1708,105 @@ export function GrandPrixRace({
         </div>
       )}
 
-      {/* Official FIA Classification Finish Screen */}
-      {fia?.finished && hud && !hud.retiredDNF && !fia.disqualifiedDSQ && (
-        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
-          <div className={`w-full max-w-md rounded-md border border-zinc-700 bg-[#12161c] p-6 ${face.className} text-zinc-100`}>
-            <p className="text-xs font-bold uppercase text-emerald-400">
-              FIA Official Classification • P{hud.position} / {hud.totalCars}
-            </p>
-            <h2 className="mt-1 text-2xl font-bold">GRAND PRIX COMPLETE</h2>
-
-            {fia.fiaPenaltySec > 0 && (
-              <div className="mt-3 rounded-lg border border-red-500/50 bg-red-500/15 px-3 py-2 text-xs text-red-300">
-                TOTAL FIA PENALTIES: +{fia.fiaPenaltySec}s
-                {fia.stewardPenalties.map((p, i) => (
-                  <div key={i} className="text-[10px] opacity-90">
-                    • {p.article}: +{p.seconds}s {p.reason}
-                  </div>
-                ))}
+      {/* Official FIA Championship Podium & Points Table */}
+      {fia?.finished && hud && !hud.retiredDNF && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm">
+          <div
+            className={`w-full max-w-2xl rounded-xl border border-white/15 bg-[#12161c] p-6 ${face.className} tabular-nums text-[#e8ecf1] shadow-2xl`}
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-widest text-[#2fbf71]">
+                  Official FIA Race Classification
+                </p>
+                <h2 className="text-3xl font-bold text-white">
+                  GRAND PRIX PODIUM • YOU FINISHED P{hud.position}
+                </h2>
               </div>
-            )}
-
-            <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
-              <div className="rounded-lg bg-zinc-950 p-3">
-                <div className="text-[10px] text-zinc-500">CLASSIFIED TIME</div>
-                <div className="mt-1 font-bold text-white">{formatLapTime(fia.totalRaceMs)}</div>
-              </div>
-              <div className="rounded-lg bg-zinc-950 p-3">
-                <div className="text-[10px] text-zinc-500">FASTEST LAP</div>
-                <div className="mt-1 font-bold text-purple-400">
+              <div className="text-right">
+                <div className="text-xs text-[#8a94a3]">FASTEST LAP</div>
+                <div className="text-lg font-bold text-purple-400">
                   {formatLapTime(fia.bestLapMs)}
                 </div>
               </div>
             </div>
 
-            <div className="mt-3 max-h-44 space-y-1 overflow-y-auto rounded-lg bg-zinc-950 p-2 text-xs">
-              {hud.standings.map((row) => (
-                <div
-                  key={row.id}
-                  className={`flex justify-between rounded px-2 py-1 ${
-                    row.isPlayer ? "bg-red-600/30 font-bold text-white" : "text-zinc-300"
-                  }`}
-                >
-                  <span>
-                    P{row.position} {row.name}
-                  </span>
-                  <span className="text-zinc-400">
-                    {row.position === 1 ? "WINNER" : `+${row.gapSec.toFixed(1)}s`}
-                  </span>
-                </div>
-              ))}
+            {/* 3-Step Visual Podium (2nd | 1st | 3rd) */}
+            <div className="mt-5 grid grid-cols-3 items-end gap-3 px-4">
+              {[
+                { idx: 1, medal: "2ND", height: "h-24", accent: "border-zinc-300 bg-zinc-400/15 text-zinc-200" },
+                { idx: 0, medal: "1ST 🏆", height: "h-32", accent: "border-amber-400 bg-amber-400/20 text-amber-300" },
+                { idx: 2, medal: "3RD", height: "h-20", accent: "border-orange-500 bg-orange-500/15 text-orange-300" },
+              ].map((step) => {
+                const driver = hud.standings[step.idx];
+                if (!driver) return <div key={step.idx} />;
+                return (
+                  <div key={step.idx} className="flex flex-col items-center">
+                    <div className="mb-1.5 flex items-center gap-1.5 text-sm font-bold text-white">
+                      <span className="h-3 w-1.5" style={{ background: driver.color }} />
+                      <span className="truncate">{driver.name}</span>
+                    </div>
+                    <div
+                      className={`flex w-full flex-col items-center justify-center rounded-t-md border-t-4 ${step.height} ${step.accent}`}
+                    >
+                      <div className="text-xl font-bold">{step.medal}</div>
+                      <div className="text-xs text-[#c3cad4]">
+                        {driver.position === 1 ? "WINNER" : `+${driver.gapSec.toFixed(1)}s`}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
-            <div className="mt-4 flex gap-2">
+            {/* Full Classified Results + Official F1 Points */}
+            <div className="mt-5 max-h-56 overflow-y-auto rounded-md border border-white/10 bg-[#0b0e12]">
+              <div className="grid grid-cols-12 border-b border-white/10 px-3 py-1.5 text-[11px] font-bold uppercase text-[#8a94a3]">
+                <span className="col-span-2">Pos</span>
+                <span className="col-span-4">Driver</span>
+                <span className="col-span-2 text-center">Pits</span>
+                <span className="col-span-2 text-right">Gap</span>
+                <span className="col-span-2 text-right">Pts</span>
+              </div>
+              {hud.standings.map((row) => {
+                const pts = FIA_POINTS[row.position - 1] ?? 0;
+                return (
+                  <div
+                    key={row.id}
+                    className={`grid grid-cols-12 items-center border-b border-white/5 px-3 py-1.5 text-sm ${row.isPlayer ? "bg-red-600/25 font-bold text-white" : "text-[#d4dce6]"
+                      }`}
+                  >
+                    <span className="col-span-2 font-bold text-[#8a94a3]">P{row.position}</span>
+                    <span className="col-span-4 flex items-center gap-2 truncate">
+                      <span className="h-3.5 w-1" style={{ background: row.color }} />
+                      <span className="truncate">{row.name}</span>
+                    </span>
+                    <span className="col-span-2 text-center text-xs text-[#8a94a3]">
+                      {row.pitStopsDone}
+                    </span>
+                    <span className="col-span-2 text-right text-xs text-[#8a94a3]">
+                      {row.position === 1 ? "WINNER" : `+${row.gapSec.toFixed(1)}s`}
+                    </span>
+                    <span className="col-span-2 text-right font-bold text-[#2fbf71]">
+                      {pts > 0 ? `+${pts}` : "—"}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {fia.fiaPenaltySec > 0 && (
+              <div className="mt-3 rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                Your Applied Penalties: <strong>+{fia.fiaPenaltySec}s</strong> (
+                {fia.stewardPenalties.map((p) => `${p.article} +${p.seconds}s`).join(" • ")})
+              </div>
+            )}
+
+            <div className="mt-5 flex gap-3">
               {!isMultiplayer && (
                 <button
                   onClick={handleRestart}
-                  className="flex-1 rounded-lg bg-red-600 py-2.5 text-sm font-bold text-white hover:bg-red-500"
+                  className="flex-1 rounded bg-red-600 py-3 text-sm font-bold text-white hover:bg-red-500"
                 >
                   Race Again
                 </button>
@@ -1776,7 +1814,7 @@ export function GrandPrixRace({
               {onExitToLobby && (
                 <button
                   onClick={onExitToLobby}
-                  className="flex-1 rounded-lg border border-zinc-700 bg-zinc-800 py-2.5 text-sm font-bold text-zinc-200 hover:bg-zinc-700"
+                  className="flex-1 rounded border border-white/15 bg-zinc-800 py-3 text-sm font-bold text-zinc-100 hover:bg-zinc-700"
                 >
                   {isMultiplayer ? "Back to Paddock (Host)" : "Tracks & Setup"}
                 </button>

@@ -11,13 +11,13 @@ import {
   type TelemetrySnapshot,
   type TyreCompound,
 } from "@apex/shared";
-import type { BuiltTrack } from "./tracks/circuits";
+import { getPitBoxForSlot, type BuiltTrack } from "./tracks/circuits";
 import { detectSurface, type SurfaceQueryResult } from "./surface";
 
 const GEAR_SPEED_THRESHOLDS = [0, 85, 150, 215, 280, 345, 415, 480, 620];
-const REAL_BRAKE_DECEL = 235;
+const REAL_BRAKE_DECEL = 250;
 const WHEELBASE = 38;
-const MAX_WHEEL_LOCK_TAN = Math.tan((25 * Math.PI) / 180);
+const MAX_WHEEL_LOCK_TAN = Math.tan((24 * Math.PI) / 180);
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -29,6 +29,8 @@ export interface WallImpactEvent {
 }
 
 export class CarPhysics {
+  readonly personalPitBox: { x: number; y: number };
+
   x: number;
   y: number;
   prevX: number;
@@ -42,6 +44,7 @@ export class CarPhysics {
   spinVel = 0;
   lossOfControlTimer = 0;
   brakePressure = 0;
+  throttleSmooth = 0;
 
   speed = 0;
   lateralSpeed = 0;
@@ -89,6 +92,8 @@ export class CarPhysics {
   ) {
     this.totalLaps = totalLaps;
     this.gridSlot = gridSlot;
+    this.personalPitBox = getPitBoxForSlot(track, gridSlot);
+
     const spawn = track.data.startGrid[gridSlot] ?? track.data.startGrid[0];
     this.x = spawn.x;
     this.y = spawn.y;
@@ -115,6 +120,7 @@ export class CarPhysics {
     this.spinVel = 0;
     this.lossOfControlTimer = 0;
     this.brakePressure = 0;
+    this.throttleSmooth = 0;
     this.speed = 0;
     this.lateralSpeed = 0;
     this.slipAngle = 0;
@@ -179,7 +185,7 @@ export class CarPhysics {
   }
 
   towToPitBox(): void {
-    const box = this.track.pitBoxPoint;
+    const box = this.personalPitBox;
     this.x = box.x;
     this.y = box.y;
     this.prevX = box.x;
@@ -192,6 +198,8 @@ export class CarPhysics {
     this.lateralSpeed = 0;
     this.spinVel = 0;
     this.lossOfControlTimer = 0;
+    this.brakePressure = 0;
+    this.throttleSmooth = 0;
     this.retiredDNF = false;
     this.inPitLane = true;
     this.inPitBox = true;
@@ -257,12 +265,12 @@ export class CarPhysics {
     }
     if (Math.abs(this.spinVel) > 0.01) {
       this.angle += this.spinVel * dt;
-      this.spinVel *= Math.exp(-4.2 * dt);
+      this.spinVel *= Math.exp(-4.8 * dt);
     } else {
       this.spinVel = 0;
     }
 
-    const surf = detectSurface(this.x, this.y, this.track);
+    const surf = detectSurface(this.x, this.y, this.track, this.personalPitBox);
     this.lastSurfaceQuery = surf;
     this.surface = surf.surface;
     this.inPitLane = surf.inPitLane;
@@ -276,12 +284,20 @@ export class CarPhysics {
     const slickWetSeverity = isSlick ? clamp(trackWetness, 0, 1) : 0;
     this.hydroplaning = slickWetSeverity > 0.22 && Math.abs(this.speed) > 150;
 
+    // Aero downforce builds with speed squared -> glues F1 car firmly to the tarmac!
+    const preSpeedNorm = clamp(Math.abs(this.speed) / CAR_TUNING.MAX_SPEED, 0, 1.15);
+    const aeroDownforce = 1.0 + 0.55 * preSpeedNorm * preSpeedNorm;
+
     const wingGripPenalty = 1 - (this.frontWingDamage / 100) * 0.54;
     const chassisPowerPenalty = 1 - (this.chassisDamage / 100) * 0.55;
     const wingDragPenalty = 1 + (this.frontWingDamage / 100) * 0.65;
 
     const tyreGripMult = this.computeAverageTyreGrip(trackWetness);
-    const totalGrip = clamp(surfaceProps.gripMult * tyreGripMult * wingGripPenalty, 0.18, 1.2);
+    const totalGrip = clamp(
+      surfaceProps.gripMult * tyreGripMult * wingGripPenalty * (1 + (aeroDownforce - 1) * 0.35),
+      0.18,
+      1.35
+    );
 
     const fx = Math.cos(this.angle);
     const fy = Math.sin(this.angle);
@@ -295,10 +311,12 @@ export class CarPhysics {
     this.ersActive = canUseErs;
     this.braking = input.brake && vForward > 10;
 
+    // Crisp, grounded pedal buildup (no spongy lag!)
+    this.throttleSmooth += ((input.throttle ? 1 : 0) - this.throttleSmooth) * Math.min(1, 14 * dt);
     if (this.braking) {
-      this.brakePressure = Math.min(1, this.brakePressure + dt * 5.0);
+      this.brakePressure = Math.min(1, this.brakePressure + dt * 8.5);
     } else {
-      this.brakePressure = Math.max(0, this.brakePressure - dt * 9.0);
+      this.brakePressure = Math.max(0, this.brakePressure - dt * 13.0);
     }
 
     if (canUseErs) {
@@ -314,67 +332,66 @@ export class CarPhysics {
     const stunPowerMult = this.lossOfControlTimer > 0 ? 0.45 : 1.0;
     const powerMult = ersMult * outOfFuelMult * chassisPowerPenalty * stunPowerMult;
 
-    if (input.throttle) {
+    if (this.throttleSmooth > 0.01) {
       const gravelTraction = inDeepGravel ? 0.52 : 1.0;
-      // Tyre grip only affects low-speed launch / slow-corner exit (< 140 speed);
-      // once rolling down a straight, engine pulls at 100% regardless of tyre compound or wear!
       const lowSpeedBlend = clamp(1 - Math.abs(vForward) / 140, 0, 1);
       const tyreLaunchTraction =
-        1 - lowSpeedBlend * (1 - clamp(totalGrip, 0.45, 1.0)) * 0.5;
+        1 - lowSpeedBlend * (1 - clamp(totalGrip, 0.45, 1.0)) * 0.45;
       const wetWheelspin = 1 - slickWetSeverity * lowSpeedBlend * 0.35;
       const traction = tyreLaunchTraction * wetWheelspin * gravelTraction;
 
-      vForward += CAR_TUNING.ACCELERATION * 1.12 * powerMult * traction * dt;
-    } else if (input.brake) {
+      vForward +=
+        CAR_TUNING.ACCELERATION * 1.15 * powerMult * traction * this.throttleSmooth * dt;
+    }
+
+    if (input.brake) {
       if (vForward > 8) {
         const speedNorm = clamp(vForward / CAR_TUNING.MAX_SPEED, 0, 1);
-        const aeroBrakeBoost = 0.85 + speedNorm * 0.28;
+        const aeroBrakeBoost = 0.9 + speedNorm * 0.32;
         const wetBrakeMult = 1 - slickWetSeverity * 0.52;
         const effectiveDecel =
           REAL_BRAKE_DECEL *
           this.brakePressure *
           aeroBrakeBoost *
-          Math.min(1.12, 0.45 + totalGrip * 0.65) *
+          Math.min(1.18, 0.52 + totalGrip * 0.62) *
           wetBrakeMult;
 
         vForward -= effectiveDecel * dt;
         if (vForward < 0) vForward = 0;
       } else {
-        vForward -= CAR_TUNING.ACCELERATION * 0.48 * dt;
+        vForward -= CAR_TUNING.ACCELERATION * 0.46 * dt;
       }
     }
 
+    // Direct, crisp F1 steering rack (eliminates rubbery/boaty feel!)
     const steerInput = (input.steerRight ? 1 : 0) - (input.steerLeft ? 1 : 0);
-    const steerRate = steerInput === 0 ? 16 : 9.5;
+    const steerRate = steerInput === 0 ? 22 : 14;
     const steerSmooth = 1 - Math.exp(-steerRate * dt);
     this.steerAngle += (steerInput * 0.55 - this.steerAngle) * steerSmooth;
     const steerNorm = this.steerAngle / 0.55;
 
     const absSpeed = Math.abs(vForward);
 
-    const cornerScrubDrag = Math.abs(steerNorm) * (absSpeed / CAR_TUNING.MAX_SPEED) * 105;
+    // Real aerodynamic drag + natural engine braking when lifting off throttle (gives car real weight!)
+    const engineBrake = !input.throttle && !input.brake && absSpeed > 15 ? 46 : 0;
+    const cornerScrubDrag = Math.abs(steerNorm) * (absSpeed / CAR_TUNING.MAX_SPEED) * 95;
     const gravelDragMult = inDeepGravel ? 3.8 : surfaceProps.dragMult;
     const dragCoeff = 0.22 * gravelDragMult * wingDragPenalty;
     const dragForce =
       dragCoeff * vForward * (absSpeed / CAR_TUNING.MAX_SPEED) +
-      Math.sign(vForward) * cornerScrubDrag;
+      Math.sign(vForward) * (cornerScrubDrag + engineBrake);
     const rolling =
       Math.sign(vForward) *
-      Math.min(absSpeed, CAR_TUNING.ROLLING_RESISTANCE * gravelDragMult * dt);
+      Math.min(absSpeed, CAR_TUNING.ROLLING_RESISTANCE * 1.25 * gravelDragMult * dt);
     vForward -= dragForce * dt + rolling;
 
-    // Straight-line top speed depends strictly on engine, ERS, damage & surface (NOT tyre wear/compound!)
     const offTrackCap = inDeepGravel ? 0.42 : this.surface === "GRASS" ? 0.62 : 1.0;
     const maxAllowedSpeed = this.inPitLane
       ? PIT_STOP.PIT_SPEED_LIMIT
-      : CAR_TUNING.MAX_SPEED *
-        ersMult *
-        outOfFuelMult *
-        chassisPowerPenalty *
-        offTrackCap;
+      : CAR_TUNING.MAX_SPEED * ersMult * outOfFuelMult * chassisPowerPenalty * offTrackCap;
     vForward = clamp(vForward, -CAR_TUNING.REVERSE_MAX_SPEED, maxAllowedSpeed);
 
-    // Ackermann Wheelbase Steering + Centripetal Tyre Grip Limit (tyres rule the corners!)
+    // Crisp Ackermann Wheelbase Steering + Centripetal Grip Limit (ZERO haunted wet wobble!)
     const ackermannMaxYaw = (absSpeed / WHEELBASE) * MAX_WHEEL_LOCK_TAN;
 
     const trailBrakeBite =
@@ -383,10 +400,10 @@ export class CarPhysics {
         : this.braking && slickWetSeverity > 0.25
           ? 0.72
           : input.throttle && absSpeed > 260
-            ? 0.86
+            ? 0.88
             : 1.0;
 
-    const maxLatAccel = 345 * totalGrip * trailBrakeBite;
+    const maxLatAccel = 360 * totalGrip * trailBrakeBite;
     const centripetalMaxYaw = absSpeed > 20 ? maxLatAccel / absSpeed : ackermannMaxYaw;
     const effectiveMaxYaw = Math.min(ackermannMaxYaw, centripetalMaxYaw);
 
@@ -396,13 +413,10 @@ export class CarPhysics {
         ? ((this.frontWingDamage - 25) / 75) * 0.24 * this.suspensionPullDir
         : 0;
 
-    const hydroplaneInstability =
-      slickWetSeverity > 0.22 && absSpeed > 150 && (input.throttle || Math.abs(steerInput) > 0)
-        ? Math.sin(performance.now() * 0.011) * slickWetSeverity * 0.55
-        : 0;
-
+    // Gentle real understeer/oversteer resistance on wet slicks (no sinusoidal auto-wiggle!)
+    const wetTurnCut = 1 - slickWetSeverity * 0.28;
     const yawRate =
-      (steerNorm * effectiveMaxYaw + bentPull + hydroplaneInstability) * reverseSign;
+      (steerNorm * effectiveMaxYaw * wetTurnCut + bentPull) * reverseSign;
 
     this.angle += yawRate * dt;
 
@@ -416,27 +430,28 @@ export class CarPhysics {
     vForward = worldVx * newFx + worldVy * newFy;
     vLateral = worldVx * newRx + worldVy * newRy;
 
+    // Rock-solid planted F1 downforce grip on dry asphalt; slides ONLY when grip is genuinely broken!
     const maxWear = Math.max(...this.tyreWear);
     const wornSlideMult = maxWear > 70 ? 1 - ((maxWear - 70) / 30) * 0.55 : 1.0;
-    const grassSlideMult = this.surface === "GRASS" ? 0.28 : 1.0;
-    const stunGripCut = this.lossOfControlTimer > 0 ? 0.12 : 1.0;
-    const wetLateralCut = 1 - slickWetSeverity * 0.88;
+    const grassSlideMult = this.surface === "GRASS" ? 0.3 : 1.0;
+    const stunGripCut = this.lossOfControlTimer > 0 ? 0.14 : 1.0;
+    const wetLateralCut = 1 - slickWetSeverity * 0.85;
 
     const lateralGripStrength = Math.max(
-      2.0,
-      34.0 * totalGrip * wornSlideMult * grassSlideMult * wetLateralCut * stunGripCut
+      2.2,
+      48.0 * aeroDownforce * totalGrip * wornSlideMult * grassSlideMult * wetLateralCut * stunGripCut
     );
     vLateral *= Math.exp(-lateralGripStrength * dt);
 
     if (this.lossOfControlTimer <= 0) {
       const maxLateralRatio =
-        slickWetSeverity > 0.2
-          ? 0.14 + slickWetSeverity * 0.42
+        slickWetSeverity > 0.22
+          ? 0.12 + slickWetSeverity * 0.36
           : this.surface === "GRASS"
-            ? 0.34
+            ? 0.3
             : maxWear > 75
-              ? 0.16
-              : 0.06;
+              ? 0.12
+              : 0.025; // Ultra-planted < 1.5° slip angle on healthy dry F1 tyres!
       const maxLateral = absSpeed * maxLateralRatio;
       vLateral = clamp(vLateral, -maxLateral, maxLateral);
     }
@@ -504,11 +519,11 @@ export class CarPhysics {
       }
     }
 
-    const box = this.track.pitBoxPoint;
-    const garageWallY = box.y + 34;
+    const baseBox = this.track.pitBoxPoint;
+    const garageWallY = baseBox.y + 34;
     if (
-      this.x >= box.x - pw.length * 0.42 &&
-      this.x <= box.x + pw.length * 0.42 &&
+      this.x >= baseBox.x - pw.length * 0.42 &&
+      this.x <= baseBox.x + pw.length * 0.42 &&
       this.prevY <= garageWallY + 12 &&
       this.y > garageWallY
     ) {
@@ -524,7 +539,7 @@ export class CarPhysics {
   }
 
   private resolveTrackBarrierCollision(): void {
-    const surf = detectSurface(this.x, this.y, this.track);
+    const surf = detectSurface(this.x, this.y, this.track, this.personalPitBox);
     if (surf.inPitLane) return;
 
     const pw = this.track.data.pitWall;

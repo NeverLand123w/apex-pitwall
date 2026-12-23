@@ -95,7 +95,6 @@ const DIFFICULTY_SPEED: Record<AiDifficulty, { top: number; cornerLat: number; a
   ACE:  { top: 582, cornerLat: 368, accel: 495 },
 };
 
-// Full 11-driver AI roster (supports up to 12-car grids!)
 const RIVAL_ROSTER = [
   { id: "ai-1", name: "VER", color: "#2563eb", skill: 1.035, laneOffset: -24 },
   { id: "ai-2", name: "HAM", color: "#14b8a6", skill: 1.02, laneOffset: 24 },
@@ -270,7 +269,8 @@ export class AiRivalManager {
     player: PlayerCrashBody,
     dt: number,
     raceStarted: boolean,
-    trackWetness = 0
+    trackWetness = 0,
+    playerGhosted = false
   ): CarCollisionEvent[] {
     const collisions: CarCollisionEvent[] = [];
     this.localYellowFlag = false;
@@ -282,6 +282,7 @@ export class AiRivalManager {
     const samples = this.track.samples;
     const pitSamples = this.track.pitSamples;
     const n = this.sampleCount;
+    const sfX = samples[this.track.startFinishIndex].x;
     const diffCfg = DIFFICULTY_SPEED[this.difficulty];
 
     this.stepSafetyCar(dt);
@@ -292,7 +293,6 @@ export class AiRivalManager {
       ai.prevY = ai.y;
       ai.prevAngle = ai.angle;
 
-      // Trigger local Yellow Flag if an AI is spinning out or retired near the player
       if (ai.spinRecoveryTimer > 0 || ai.retiredDNF) {
         const distToPlayer = Math.hypot(ai.x - player.x, ai.y - player.y);
         if (distToPlayer < 750) this.localYellowFlag = true;
@@ -328,7 +328,6 @@ export class AiRivalManager {
         continue;
       }
 
-      // Real Pit-Lane Service
       if (ai.pitState === "IN_BOX") {
         ai.pitBoxTimer -= dt;
         ai.speed = 0;
@@ -382,8 +381,14 @@ export class AiRivalManager {
           ai.braking = true;
         }
 
+        const prevPitX = ai.x;
         ai.x += Math.cos(ai.angle) * ai.speed * dt;
         ai.y += Math.sin(ai.angle) * ai.speed * dt;
+
+        // Count lap cleanly when crossing Start/Finish inside the pit lane!
+        if (prevPitX < sfX && ai.x >= sfX) {
+          ai.lap += 1;
+        }
         continue;
       }
 
@@ -414,7 +419,6 @@ export class AiRivalManager {
             : nextRel
           : (ai.lap - 1) * n + nextRel;
 
-      // Smart Dynamic Pit Strategy: scheduled pit, heavy wear, damage, OR rain transition!
       const needsWetSwap = trackWetness > 0.28 && !ai.onWetTyres;
       const needsDrySwap = trackWetness < 0.1 && ai.onWetTyres;
       const wantsPit =
@@ -428,11 +432,10 @@ export class AiRivalManager {
       if (wantsPit && distToPitEntry <= 6) {
         ai.pitState = "PIT_LANE";
         ai.pitSampleIdx = 0;
-        ai.pitted = false; // allow service in box
+        ai.pitted = false;
         continue;
       }
 
-      // Compute Intelligent Outside -> Apex -> Outside Racing Line!
       let maxCurv = 0;
       let signedUpcomingCurv = 0;
       for (let k = 2; k <= 16; k++) {
@@ -445,7 +448,6 @@ export class AiRivalManager {
       const inCornerZone = maxCurv >= 0.022;
       const maxOffset = this.track.data.trackWidth * 0.36;
 
-      // Hug inside apex when turning, drift slightly outside on exit
       const apexOffset =
         Math.abs(signedUpcomingCurv) > 0.018
           ? Math.sign(signedUpcomingCurv) * maxOffset * 0.72
@@ -461,7 +463,9 @@ export class AiRivalManager {
       const aiRy = aiFx;
 
       const others = [
-        { x: player.x, y: player.y, speed: Math.abs(player.speed), isSC: false },
+        ...(playerGhosted
+          ? []
+          : [{ x: player.x, y: player.y, speed: Math.abs(player.speed), isSC: false }]),
         ...this.cars
           .filter((o) => o.id !== ai.id && o.pitState === "ON_TRACK" && !o.retiredDNF)
           .map((o) => ({ x: o.x, y: o.y, speed: o.speed, isSC: false })),
@@ -476,12 +480,10 @@ export class AiRivalManager {
         const forwardDist = dx * aiFx + dy * aiFy;
         const sideDist = dx * aiRx + dy * aiRy;
 
-        // 1. Defensive inside line when a faster rival is right behind entering a braking zone
         if (forwardDist < -32 && forwardDist > -110 && Math.abs(sideDist) < 42 && inCornerZone) {
           desiredOffset = Math.sign(signedUpcomingCurv || 1) * maxOffset * 0.78;
         }
 
-        // 2. Side-by-side space respect ("Leave space!")
         if (forwardDist > -54 && forwardDist < 54 && Math.abs(sideDist) < 56) {
           desiredOffset = sideDist >= 0 ? -maxOffset * 0.85 : maxOffset * 0.85;
           if (Math.abs(sideDist) < 36 && forwardDist > -5 && inCornerZone) {
@@ -490,7 +492,6 @@ export class AiRivalManager {
           continue;
         }
 
-        // 3. Slipstream drafting + Long-range clean overtaking
         if (forwardDist >= 40 && forwardDist < 220 && Math.abs(sideDist) < 42) {
           if (!inCornerZone && !scActive && forwardDist > 65 && Math.abs(sideDist) < 24) {
             inSlipstream = true;
@@ -531,7 +532,6 @@ export class AiRivalManager {
       ai.steerAngle = Math.max(-0.55, Math.min(0.55, angleDiff * 1.4));
       ai.angle += Math.max(-3.6, Math.min(3.6, angleDiff * 6.5)) * dt;
 
-      // Realistic physics-based corner speed calculation using actual centripetal acceleration!
       const ds = Math.max(
         10,
         Math.hypot(
@@ -548,7 +548,10 @@ export class AiRivalManager {
           ? Math.sqrt((diffCfg.cornerLat * wetGripMult) / geomKappa)
           : diffCfg.top;
 
-      ai.tyreWear = Math.min(92, ai.tyreWear + (ai.onWetTyres && trackWetness < 0.12 ? 0.36 : 0.15) * dt);
+      ai.tyreWear = Math.min(
+        92,
+        ai.tyreWear + (ai.onWetTyres && trackWetness < 0.12 ? 0.36 : 0.15) * dt
+      );
       const wearMult = 1 - (ai.tyreWear / 100) * 0.08;
       const dmgMult = 1 - (ai.damage / 100) * 0.52;
 
@@ -583,13 +586,13 @@ export class AiRivalManager {
       ai.x += (Math.cos(ai.angle) * ai.speed + ai.knockVx) * dt;
       ai.y += (Math.sin(ai.angle) * ai.speed + ai.knockVy) * dt;
 
-      // Two-Way Crash Physics
+      // Two-Way Crash Physics (skipped when player is ghosted in pit / pit exit!)
       const dx = player.x - ai.x;
       const dy = player.y - ai.y;
       const dist = Math.hypot(dx, dy);
       const minDist = 31;
 
-      if (dist > 0.1 && dist < minDist) {
+      if (!playerGhosted && dist > 0.1 && dist < minDist) {
         const nx = dx / dist;
         const ny = dy / dist;
         const overlap = minDist - dist;

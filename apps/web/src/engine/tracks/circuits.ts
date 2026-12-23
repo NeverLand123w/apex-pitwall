@@ -60,32 +60,32 @@ const RAW_TRACKS: Record<TrackId, Omit<ExtendedTrackData, "checkpoints">> = {
     pitWall: { x: 0, y: -2060, length: 2200 },
     grandstand: { x: 0, y: -2365, length: 920 },
     centerline: [
-      { x: -2450, y: -2180 }, // Main straight entry
-      { x: 0, y: -2180 },     // Start / Finish line
-      { x: 2500, y: -2180 },  // Fast Abbey braking
-      { x: 3650, y: -1950 },  // Abbey sweeping right
-      { x: 4050, y: -1150 },  // Farm kink
-      { x: 3250, y: -550 },   // Village tight right-left
-      { x: 3850, y: 120 },    // The Loop hairpin
-      { x: 3150, y: 820 },    // Aintree exit
-      { x: 3950, y: 1650 },   // Maggotts high-speed entry
-      { x: 3200, y: 2350 },   // Becketts Left
-      { x: 2250, y: 1750 },   // Becketts Right (sharp flip!)
-      { x: 1450, y: 2420 },   // Chapel exit onto massive Hangar straight
-      { x: -450, y: 2480 },   // Hangar Straight mid (330+ km/h!)
-      { x: -2450, y: 2420 },  // Heavy braking for Stowe
-      { x: -3750, y: 2050 },  // Stowe wide right
-      { x: -4250, y: 1250 },  // Vale heavy braking
-      { x: -3450, y: 580 },   // Vale chicane left
-      { x: -4150, y: -180 },  // Club chicane right
-      { x: -3950, y: -1350 }, // Fast sweeping north straight
-      { x: -3450, y: -2040 }, // Final Woodcote sweep onto main straight
+      { x: -2450, y: -2180 },
+      { x: 0, y: -2180 },
+      { x: 2500, y: -2180 },
+      { x: 3650, y: -1950 },
+      { x: 4050, y: -1150 },
+      { x: 3250, y: -550 },
+      { x: 3850, y: 120 },
+      { x: 3150, y: 820 },
+      { x: 3950, y: 1650 },
+      { x: 3200, y: 2350 },
+      { x: 2250, y: 1750 },
+      { x: 1450, y: 2420 },
+      { x: -450, y: 2480 },
+      { x: -2450, y: 2420 },
+      { x: -3750, y: 2050 },
+      { x: -4250, y: 1250 },
+      { x: -3450, y: 580 },
+      { x: -4150, y: -180 },
+      { x: -3950, y: -1350 },
+      { x: -3450, y: -2040 },
     ],
     pitLane: [
       { x: -1850, y: -2150 },
       { x: -1300, y: -1985 },
       { x: -550, y: -1985 },
-      { x: 0, y: -1985 },     // Pit Box (index 3)
+      { x: 0, y: -1985 },
       { x: 550, y: -1985 },
       { x: 1300, y: -1985 },
       { x: 1920, y: -2155 },
@@ -109,31 +109,31 @@ const RAW_TRACKS: Record<TrackId, Omit<ExtendedTrackData, "checkpoints">> = {
     grandstand: { x: 0, y: -2490, length: 1020 },
     centerline: [
       { x: -2750, y: -2300 },
-      { x: 0, y: -2300 },     // Start / Finish
-      { x: 3050, y: -2300 },  // 335 km/h braking for Rettifilo Chicane!
-      { x: 3480, y: -1880 },  // Rettifilo tight right
-      { x: 4050, y: -2020 },  // Rettifilo tight left
-      { x: 4650, y: -1200 },  // Curva Grande flat-out sweep
-      { x: 4450, y: 150 },    // Approach to Roggia Chicane
-      { x: 3650, y: 780 },    // Roggia Left
-      { x: 4150, y: 1450 },   // Roggia Right -> Lesmo 1
-      { x: 3450, y: 2220 },   // Lesmo 1 sharp 90°
-      { x: 2350, y: 2380 },   // Lesmo 2 exit onto Serraglio
-      { x: 550, y: 2350 },    // Flat-out Serraglio Straight
-      { x: -1150, y: 2350 },  // Braking for Ascari S-Chicane
-      { x: -1780, y: 1750 },  // Ascari Left
-      { x: -2450, y: 2220 },  // Ascari Right
-      { x: -3550, y: 1950 },  // Back straight into Parabolica
-      { x: -4550, y: 1150 },  // Parabolica braking
-      { x: -4680, y: -250 },  // Parabolica long decreasing-radius sweep
-      { x: -4350, y: -1580 }, // Parabolica exit
-      { x: -3650, y: -2220 }, // Rejoin main straight
+      { x: 0, y: -2300 },
+      { x: 3050, y: -2300 },
+      { x: 3480, y: -1880 },
+      { x: 4050, y: -2020 },
+      { x: 4650, y: -1200 },
+      { x: 4450, y: 150 },
+      { x: 3650, y: 780 },
+      { x: 4150, y: 1450 },
+      { x: 3450, y: 2220 },
+      { x: 2350, y: 2380 },
+      { x: 550, y: 2350 },
+      { x: -1150, y: 2350 },
+      { x: -1780, y: 1750 },
+      { x: -2450, y: 2220 },
+      { x: -3550, y: 1950 },
+      { x: -4550, y: 1150 },
+      { x: -4680, y: -250 },
+      { x: -4350, y: -1580 },
+      { x: -3650, y: -2220 },
     ],
     pitLane: [
       { x: -2050, y: -2270 },
       { x: -1450, y: -2100 },
       { x: -600, y: -2100 },
-      { x: 0, y: -2100 },     // Pit Box
+      { x: 0, y: -2100 },
       { x: 600, y: -2100 },
       { x: 1450, y: -2100 },
       { x: 2100, y: -2275 },
@@ -157,31 +157,31 @@ const RAW_TRACKS: Record<TrackId, Omit<ExtendedTrackData, "checkpoints">> = {
     grandstand: { x: 0, y: -2075, length: 780 },
     centerline: [
       { x: -1950, y: -1900 },
-      { x: 0, y: -1900 },     // Start / Finish
-      { x: 1950, y: -1900 },  // Sainte Devote heavy braking
-      { x: 2850, y: -1580 },  // Sainte Devote sharp right
-      { x: 3250, y: -680 },   // Beau Rivage fast climb
-      { x: 2550, y: 120 },    // Massenet / Casino double-left
-      { x: 3350, y: 880 },    // Mirabeau Haute
-      { x: 2850, y: 1850 },   // 180° Fairmont Hairpin entry
-      { x: 1850, y: 1720 },   // Fairmont Hairpin tight inner apex
-      { x: 2050, y: 920 },    // Mirabeau Bas
-      { x: 1120, y: 780 },    // Portier double right
-      { x: 650, y: 1820 },    // Tunnel flat-out fast sweeper
-      { x: -950, y: 2050 },   // Tunnel exit braking into Nouvelle Chicane!
-      { x: -1650, y: 1480 },  // Nouvelle Chicane apex 1
-      { x: -2350, y: 1880 },  // Tabac fast left
-      { x: -3350, y: 1320 },  // Swimming Pool S-1 (fast left-right!)
-      { x: -2850, y: 420 },   // Swimming Pool S-2
-      { x: -3550, y: -380 },  // La Rascasse tight hairpin approach
-      { x: -3150, y: -1250 }, // La Rascasse apex
-      { x: -2750, y: -1780 }, // Anthony Noghes onto Start Straight
+      { x: 0, y: -1900 },
+      { x: 1950, y: -1900 },
+      { x: 2850, y: -1580 },
+      { x: 3250, y: -680 },
+      { x: 2550, y: 120 },
+      { x: 3350, y: 880 },
+      { x: 2850, y: 1850 },
+      { x: 1850, y: 1720 },
+      { x: 2050, y: 920 },
+      { x: 1120, y: 780 },
+      { x: 650, y: 1820 },
+      { x: -950, y: 2050 },
+      { x: -1650, y: 1480 },
+      { x: -2350, y: 1880 },
+      { x: -3350, y: 1320 },
+      { x: -2850, y: 420 },
+      { x: -3550, y: -380 },
+      { x: -3150, y: -1250 },
+      { x: -2750, y: -1780 },
     ],
     pitLane: [
       { x: -1450, y: -1870 },
       { x: -1020, y: -1720 },
       { x: -450, y: -1720 },
-      { x: 0, y: -1720 },     // Pit Box
+      { x: 0, y: -1720 },
       { x: 450, y: -1720 },
       { x: 1020, y: -1720 },
       { x: 1500, y: -1875 },
@@ -295,6 +295,14 @@ export function buildTrackById(trackId: TrackId = "apex-gp"): BuiltTrack {
     });
   }
 
+  // Real F1 rule: Start / Finish timing line (checkpoint 0) spans BOTH main straight & pit lane!
+  const pitLineY = raw.pitLane[raw.pitBoxIndex].y;
+  const cp0 = checkpoints[0];
+  const minY = Math.min(cp0.a.y, cp0.b.y, pitLineY - 60);
+  const maxY = Math.max(cp0.a.y, cp0.b.y, pitLineY + 60);
+  cp0.a = { x: cp0.a.x, y: minY };
+  cp0.b = { x: cp0.b.x, y: maxY };
+
   const pitSamples = sampleOpenSpline(raw.pitLane, 14);
   const pitBoxPoint = raw.pitLane[raw.pitBoxIndex];
 
@@ -307,4 +315,13 @@ export function buildTrackById(trackId: TrackId = "apex-gp"): BuiltTrack {
     startFinishIndex,
     sectorIndices: [4, 8, 0],
   };
+}
+
+/** Assigns every grid slot (0..11) its own dedicated pit bay along the pit lane straight */
+export function getPitBoxForSlot(track: BuiltTrack, gridSlot: number): Vec2 {
+  const base = track.pitBoxPoint;
+  const maxSpan = Math.min(720, track.data.pitWall.length * 0.34);
+  const offset = ((gridSlot % 8) - 3.5) * 105;
+  const clampedOffset = Math.max(-maxSpan, Math.min(maxSpan, offset));
+  return { x: base.x + clampedOffset, y: base.y };
 }

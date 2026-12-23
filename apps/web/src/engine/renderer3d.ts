@@ -6,7 +6,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { CAR_TUNING, type TyreCompound } from "@apex/shared";
-import type { BuiltTrack, SampledPoint } from "./tracks/circuits";
+import { getPitBoxForSlot, type BuiltTrack, type SampledPoint } from "./tracks/circuits";
 
 const ASSET_PATHS = {
   HDR_SKY: "/assets/sky.hdr",
@@ -47,6 +47,7 @@ export interface RenderRival3DState {
   steerAngle: number;
   braking: boolean;
   damage?: number;
+  inPit?: boolean;
 }
 
 const COMPOUND_STRIPE_COLOR: Record<TyreCompound, string> = {
@@ -108,7 +109,6 @@ function createRibbonGeometry(
   return geo;
 }
 
-/** Organic billowing cloud-vapor texture for realistic rain spray & smoke */
 function createCloudSprayTexture(): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 128;
@@ -144,7 +144,6 @@ function createCloudSprayTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Realistic alpha-cutout leafy tree texture (replaces cartoon 3D cones!) */
 function createRealisticTreeTexture(isCypress: boolean): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
@@ -152,13 +151,11 @@ function createRealisticTreeTexture(isCypress: boolean): THREE.CanvasTexture {
   const ctx = canvas.getContext("2d")!;
   ctx.clearRect(0, 0, 256, 384);
 
-  // Weathered dark bark trunk + branching limbs
   ctx.fillStyle = "#3f2e22";
   ctx.fillRect(118, 220, 20, 164);
   ctx.fillStyle = "#2b1f16";
   ctx.fillRect(118, 220, 7, 164);
 
-  // Subtle upper branches
   ctx.strokeStyle = "#3a2a1e";
   ctx.lineWidth = 6;
   ctx.beginPath();
@@ -168,26 +165,24 @@ function createRealisticTreeTexture(isCypress: boolean): THREE.CanvasTexture {
   ctx.lineTo(162, 205);
   ctx.stroke();
 
-  // Natural desaturated outdoor foliage clusters (dark shadow core -> earthy mid -> sunlit tips)
   const rand = seededRandom(isCypress ? 9012 : 4421);
   const layers = [
-    { count: 160, colors: ["#1c2d1c", "#223621", "#263b24"] }, // deep shaded canopy
-    { count: 180, colors: ["#2e472b", "#375232", "#3f5b37"] }, // natural earthy greens
-    { count: 110, colors: ["#4e6b42", "#5c7a49", "#6b8550"] }, // sunlit outer leaves
+    { count: 160, colors: ["#1c2d1c", "#223621", "#263b24"] },
+    { count: 180, colors: ["#2e472b", "#375232", "#3f5b37"] },
+    { count: 110, colors: ["#4e6b42", "#5c7a49", "#6b8550"] },
   ];
 
   for (let l = 0; l < layers.length; l++) {
     const layer = layers[l];
     for (let i = 0; i < layer.count; i++) {
-      // Shape envelope: tall narrow cypress for Monza, broad organic oak/pine for Silverstone
-      const v = rand(); // 0 = top, 1 = bottom of crown
+      const v = rand();
       const y = 24 + v * 255;
       const envelope = isCypress
         ? Math.sin(v * Math.PI) * 56 + 12
         : Math.sin(Math.pow(v, 0.72) * Math.PI) * 94 + 10;
 
       const xOffset = (rand() - 0.5) * 2 * envelope;
-      const x = 128 + xOffset - (l === 2 ? 8 : 0); // subtle sunlight shift from upper-left
+      const x = 128 + xOffset - (l === 2 ? 8 : 0);
       const r = 10 + rand() * 16;
 
       ctx.fillStyle = layer.colors[Math.floor(rand() * layer.colors.length)];
@@ -203,7 +198,6 @@ function createRealisticTreeTexture(isCypress: boolean): THREE.CanvasTexture {
   return tex;
 }
 
-/** Realistic corrugated metal Armco guardrail & rubber tyre-barrier texture */
 function createBarrierTexture(isTyreWall: boolean): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
@@ -211,21 +205,18 @@ function createBarrierTexture(isTyreWall: boolean): THREE.CanvasTexture {
   const ctx = canvas.getContext("2d")!;
 
   if (isTyreWall) {
-    // Stacked weathered black/red/white FIA tyre barrier wall
     ctx.fillStyle = "#1b1d21";
     ctx.fillRect(0, 0, 256, 128);
     for (let col = 0; col < 4; col++) {
       const isRed = col < 2;
       ctx.fillStyle = isRed ? "#9b2226" : "#b8bdc4";
       ctx.fillRect(col * 64 + 2, 10, 60, 108);
-      // Horizontal rubber tyre stack grooves
       ctx.fillStyle = "rgba(0,0,0,0.38)";
       for (let row = 0; row < 4; row++) {
         ctx.fillRect(col * 64 + 2, 10 + row * 27, 60, 5);
       }
     }
   } else {
-    // Weathered galvanized steel Armco rail
     ctx.fillStyle = "#7c838d";
     ctx.fillRect(0, 0, 256, 128);
     ctx.fillStyle = "#949ba5";
@@ -234,7 +225,6 @@ function createBarrierTexture(isTyreWall: boolean): THREE.CanvasTexture {
     ctx.fillStyle = "#4b5159";
     ctx.fillRect(0, 44, 256, 10);
     ctx.fillRect(0, 94, 256, 12);
-    // Vertical steel mounting posts
     for (let x = 20; x < 256; x += 64) {
       ctx.fillStyle = "#3f444c";
       ctx.fillRect(x, 0, 10, 128);
@@ -249,7 +239,6 @@ function createBarrierTexture(isTyreWall: boolean): THREE.CanvasTexture {
   return tex;
 }
 
-/** Realistic spectator crowd texture for grandstands (replaces 4 flat colored stripes!) */
 function createCrowdTexture(): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 512;
@@ -257,7 +246,6 @@ function createCrowdTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext("2d")!;
   const rand = seededRandom(7788);
 
-  // Dark concrete grandstand seating tiers
   ctx.fillStyle = "#2b2f36";
   ctx.fillRect(0, 0, 512, 256);
 
@@ -273,18 +261,15 @@ function createCrowdTexture(): THREE.CanvasTexture {
     "#b91c1c",
   ];
 
-  // 14 rows of dense miniature spectators
   for (let row = 0; row < 14; row++) {
     const y = 10 + row * 17;
     ctx.fillStyle = "rgba(0,0,0,0.35)";
     ctx.fillRect(0, y + 10, 512, 4);
 
     for (let x = 4; x < 508; x += 7) {
-      if (rand() < 0.14) continue; // occasional empty seat
-      // Torso
+      if (rand() < 0.14) continue;
       ctx.fillStyle = jacketColors[Math.floor(rand() * jacketColors.length)];
       ctx.fillRect(x, y + 3, 5, 8);
-      // Head
       ctx.fillStyle = rand() > 0.4 ? "#d6b094" : "#8d6346";
       ctx.fillRect(x + 1, y, 3, 3);
     }
@@ -298,7 +283,6 @@ function createCrowdTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Translucent FIA Wire Catch-Fencing texture */
 function createCatchFenceTexture(): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 128;
@@ -306,7 +290,6 @@ function createCatchFenceTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext("2d")!;
   ctx.clearRect(0, 0, 128, 128);
 
-  // Fine steel wire mesh
   ctx.strokeStyle = "rgba(180, 190, 200, 0.35)";
   ctx.lineWidth = 1;
   for (let i = 0; i < 128; i += 8) {
@@ -317,7 +300,6 @@ function createCatchFenceTexture(): THREE.CanvasTexture {
     ctx.lineTo(128, i);
     ctx.stroke();
   }
-  // Vertical fence stanchion post
   ctx.fillStyle = "rgba(82, 88, 96, 0.9)";
   ctx.fillRect(0, 0, 6, 128);
 
@@ -345,7 +327,6 @@ function createRainDropTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** 2-Layer Realistic F1 Wet Spray Wake */
 interface RealisticSpraySystem {
   group: THREE.Group;
   tyrePoints: THREE.Points;
@@ -582,7 +563,7 @@ function createFallbackGroundTexture(isStreetCircuit: boolean): THREE.CanvasText
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(170, 170);
+  tex.repeat.set(220, 220);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
   return tex;
@@ -792,7 +773,6 @@ function normalizeGlbCarModel(rawScene: THREE.Group): THREE.Group {
   return wrapper;
 }
 
-/** Clean, untouched .glb car clone (preserves original mesh hierarchy cleanly!) */
 function cloneGlbCarWithLivery(template: THREE.Group, tintHex?: string): THREE.Group {
   const clone = template.clone(true);
   if (!tintHex) return clone;
@@ -816,10 +796,6 @@ function cloneGlbCarWithLivery(template: THREE.Group, tintHex?: string): THREE.G
   return clone;
 }
 
-/**
- * Continuous sculpted panoramic mountain ridge ring (replaces cartoon pyramid cones!).
- * Blends smoothly from forested foothills to hazy alpine peaks along the horizon.
- */
 function createPanoramicMountainRing(isStreet: boolean): THREE.Mesh {
   const segments = 160;
   const innerR = 6400;
@@ -837,26 +813,22 @@ function createPanoramicMountainRing(isStreet: boolean): THREE.Mesh {
     const cos = Math.cos(theta);
     const sin = Math.sin(theta);
 
-    // Multi-octave fBm silhouette for organic rolling mountain range
     const h =
-      210 +
-      Math.sin(theta * 5 + 0.4) * 115 +
-      Math.sin(theta * 11 + 1.8) * 65 +
-      Math.cos(theta * 19 + 0.9) * 38 +
-      Math.sin(theta * 31) * 18;
-    const ridgeH = Math.max(80, h);
+      260 +
+      Math.sin(theta * 5 + 0.4) * 145 +
+      Math.sin(theta * 11 + 1.8) * 85 +
+      Math.cos(theta * 19 + 0.9) * 48 +
+      Math.sin(theta * 31) * 22;
+    const ridgeH = Math.max(95, h);
 
-    // Inner ground foot vertex
     positions.push(cos * innerR, -6, sin * innerR);
     colors.push(baseColor.r, baseColor.g, baseColor.b);
 
-    // Mid-ridge peak vertex
     const midR = (innerR + outerR) * 0.48;
     positions.push(cos * midR, ridgeH, sin * midR);
-    tmpColor.copy(baseColor).lerp(peakColor, Math.min(1, (ridgeH - 80) / 320));
+    tmpColor.copy(baseColor).lerp(peakColor, Math.min(1, (ridgeH - 95) / 400));
     colors.push(tmpColor.r, tmpColor.g, tmpColor.b);
 
-    // Far outer skirt vertex
     positions.push(cos * outerR, -20, sin * outerR);
     colors.push(peakColor.r, peakColor.g, peakColor.b);
 
@@ -885,7 +857,6 @@ function createPanoramicMountainRing(isStreet: boolean): THREE.Mesh {
   return new THREE.Mesh(geo, mat);
 }
 
-/** 3-plane intersecting star card geometry for organic realistic alpha-cutout trees */
 function createStarTreeCardGeometry(width: number, height: number): THREE.BufferGeometry {
   const planes = [0, Math.PI / 3, (2 * Math.PI) / 3];
   const positions: number[] = [];
@@ -1013,7 +984,7 @@ export class RaceRenderer3D {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2("#c8dff2", 0.0002);
+    this.scene.fog = new THREE.FogExp2("#c8dff2", 0.00016);
     this.setupFallbackEnvironment();
 
     const sky = this.createSkyDome();
@@ -1032,11 +1003,11 @@ export class RaceRenderer3D {
     this.scene.add(hemiLight);
 
     const sun = new THREE.DirectionalLight("#fff3dc", 1.55);
-    sun.position.set(1600, 1450, -1100);
+    sun.position.set(2200, 2100, -1600);
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
     sun.shadow.bias = -0.0004;
-    sun.shadow.camera.near = 150;
+    sun.shadow.camera.near = 200;
     sun.shadow.camera.far = 8200;
     const d = 5200;
     sun.shadow.camera.left = -d;
@@ -1049,7 +1020,7 @@ export class RaceRenderer3D {
     this.buildGround(isStreet);
     this.buildCircuit(track);
     this.buildDynamicRacingLine(track);
-    this.buildPitLaneAndGarages(track);
+    this.buildPitLaneAndGarages(track, spawnGridSlot);
     this.buildStartGantry(track);
     this.buildCornerBarriersAndBrakingBoards(track);
     this.buildSponsorBridges(track);
@@ -1203,7 +1174,7 @@ export class RaceRenderer3D {
       const configureGrassTex = (tex: THREE.Texture, isColor: boolean) => {
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.RepeatWrapping;
-        tex.repeat.set(140, 140);
+        tex.repeat.set(180, 180);
         tex.anisotropy = 8;
         if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
       };
@@ -1371,6 +1342,12 @@ export class RaceRenderer3D {
     this.carGroup.position.set(car.x, 0.28, car.y);
     this.carGroup.rotation.y = -car.angle;
 
+    // Subtle physical weight transfer: slight nose-dive on braking & gentle body roll in corners
+    const targetPitch = car.braking ? -0.028 : car.ersActive ? 0.018 : 0;
+    const targetRoll = -car.steerAngle * Math.min(1, Math.abs(car.speed) / 360) * 0.042;
+    this.carGroup.rotation.z += (targetPitch - this.carGroup.rotation.z) * 0.16;
+    this.carGroup.rotation.x += (targetRoll - this.carGroup.rotation.x) * 0.16;
+
     this.wheelSpin += (car.speed / 4.2) * dt;
     this.frontLeftWheelPivot.rotation.y = -car.steerAngle * 0.7;
     this.frontRightWheelPivot.rotation.y = -car.steerAngle * 0.7;
@@ -1418,31 +1395,32 @@ export class RaceRenderer3D {
     const speedRatio = Math.min(absSpeed / CAR_TUNING.MAX_SPEED, 1);
 
     if (this.cameraMode === "CHASE") {
-      const yawLerp = 1 - Math.exp(-12.0 * safeDt);
+      const yawLerp = 1 - Math.exp(-18.0 * safeDt);
       this.camAngle += shortestAngleDelta(this.camAngle, car.angle) * yawLerp;
 
       const fx = Math.cos(this.camAngle);
       const fz = Math.sin(this.camAngle);
 
-      const distBehind = 84 + speedRatio * 14;
-      const height = 27 + speedRatio * 4;
+      const distBehind = 80 + speedRatio * 10;
+      const height = 26 + speedRatio * 2.5;
       const desiredPos = new THREE.Vector3(
         car.x - fx * distBehind,
         height,
         car.y - fz * distBehind
       );
       const desiredLook = new THREE.Vector3(
-        car.x + Math.cos(car.angle) * 85,
-        8,
-        car.y + Math.sin(car.angle) * 85
+        car.x + Math.cos(car.angle) * 90,
+        7.5,
+        car.y + Math.sin(car.angle) * 90
       );
 
-      const posLerp = 1 - Math.exp(-13 * safeDt);
+      // Tightly planted camera tracking (removes floating/swimming feel!)
+      const posLerp = 1 - Math.exp(-22 * safeDt);
       this.camPos.lerp(desiredPos, posLerp);
       this.camLookAt.lerp(desiredLook, posLerp);
 
-      const targetFov = 60 + speedRatio * 15 + (car.ersActive ? 4 : 0);
-      this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-6 * safeDt));
+      const targetFov = 58 + speedRatio * 13 + (car.ersActive ? 3 : 0);
+      this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-8 * safeDt));
       this.camera.updateProjectionMatrix();
     } else {
       this.camAngle = car.angle;
@@ -1460,19 +1438,19 @@ export class RaceRenderer3D {
     this.camera.position.copy(this.camPos);
 
     if (onKerb && absSpeed > 90) {
-      this.camera.position.y += (Math.random() - 0.5) * 1.4;
-      this.camera.position.x += (Math.random() - 0.5) * 1.0;
+      this.camera.position.y += Math.sin(performance.now() * 0.085) * 0.28;
     }
 
     if (impactShake > 0.05) {
-      this.camera.position.y += (Math.random() - 0.5) * 6 * impactShake;
-      this.camera.position.x += (Math.random() - 0.5) * 6 * impactShake;
+      this.camera.position.y += Math.sin(performance.now() * 0.09) * 3.5 * impactShake;
+      this.camera.position.x += Math.cos(performance.now() * 0.11) * 3.0 * impactShake;
     }
+
 
     this.camera.lookAt(this.camLookAt);
     this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
 
-    // Update Rival, Friend & Safety Car 3D Meshes
+    // Update Rival, Friend & Safety Car 3D Meshes with smooth 60 FPS network interpolation!
     const scPulse = 2.5 + Math.sin(performance.now() * 0.018) * 2.2;
     const activeIds = new Set<string>();
     for (const r of rivals) {
@@ -1524,15 +1502,17 @@ export class RaceRenderer3D {
           spraySystem: built.spraySystem,
           wheelSpin: 0,
         };
+        rig.root.position.set(r.x, 0.28, r.y);
+        rig.root.rotation.y = -r.angle;
         this.scene.add(rig.root);
         this.rivalRigs.set(r.id, rig);
       }
 
       rig.root.visible = true;
+
       const dxR = r.x - rig.root.position.x;
       const dzR = r.y - rig.root.position.z;
       if (dxR * dxR + dzR * dzR > 260 * 260) {
-        // Snap immediately on spawn or Tow to Garage teleport
         rig.root.position.set(r.x, 0.28, r.y);
         rig.root.rotation.y = -r.angle;
       } else {
@@ -1543,6 +1523,7 @@ export class RaceRenderer3D {
         const targetYaw = -r.angle;
         rig.root.rotation.y += shortestAngleDelta(rig.root.rotation.y, targetYaw) * netLerp;
       }
+
       rig.wheelSpin += (r.speed / 4.2) * dt;
       rig.flPivot.rotation.y = -r.steerAngle * 0.7;
       rig.frPivot.rotation.y = -r.steerAngle * 0.7;
@@ -1583,7 +1564,7 @@ export class RaceRenderer3D {
     this.workingFogColor.copy(this.fogDryColor).lerp(this.fogStormColor, overcast);
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(this.workingFogColor);
-      this.scene.fog.density = 0.0002 + rainIntensity * 0.00024;
+      this.scene.fog.density = 0.00016 + rainIntensity * 0.00022;
     }
 
     this.rainPoints.visible = rainIntensity > 0.03;
@@ -1613,10 +1594,6 @@ export class RaceRenderer3D {
       this.renderer.domElement.parentNode.removeChild(this.renderer.domElement);
     }
   }
-
-  // ==========================================================
-  // Dynamic Assetto-Corsa Style Racing & Braking Assist Line
-  // ==========================================================
 
   private buildDynamicRacingLine(track: BuiltTrack): void {
     const samples = track.samples;
@@ -1726,10 +1703,6 @@ export class RaceRenderer3D {
     const attr = this.racingLineMesh.geometry.getAttribute("color") as THREE.BufferAttribute;
     attr.needsUpdate = true;
   }
-
-  // ==========================================================
-  // Realistic Scenery & Circuit Builders
-  // ==========================================================
 
   private buildGround(isStreet: boolean): void {
     const groundGeo = new THREE.PlaneGeometry(28000, 28000);
@@ -1843,7 +1816,7 @@ export class RaceRenderer3D {
     }
   }
 
-  private buildPitLaneAndGarages(track: BuiltTrack): void {
+  private buildPitLaneAndGarages(track: BuiltTrack, playerGridSlot = 0): void {
     const pts = track.pitSamples;
     const withNormals = pts.map((p, i) => {
       const prev = pts[Math.max(0, i - 1)];
@@ -1854,7 +1827,7 @@ export class RaceRenderer3D {
       return { x: p.x, y: p.y, nx: -dy / len, ny: dx / len };
     });
 
-    const pitGeo = createRibbonGeometry(withNormals, 34, 34, 0.16, false);
+    const pitGeo = createRibbonGeometry(withNormals, 38, 38, 0.16, false);
     const pitMat = new THREE.MeshStandardMaterial({
       color: "#27272a",
       roughness: 0.9,
@@ -1864,7 +1837,6 @@ export class RaceRenderer3D {
     pitMesh.receiveShadow = true;
     this.scene.add(pitMesh);
 
-    // Concrete Pit Wall + Translucent FIA Catch Fencing above it!
     const pw = track.data.pitWall;
     const wall = new THREE.Mesh(
       new THREE.BoxGeometry(pw.length, 11, 10),
@@ -1937,18 +1909,56 @@ export class RaceRenderer3D {
       this.scene.add(header);
     }
 
-    const pitBoxMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(88, 46),
-      new THREE.MeshStandardMaterial({
-        color: "#eab308",
-        transparent: true,
-        opacity: 0.38,
-        side: THREE.DoubleSide,
-      })
-    );
-    pitBoxMesh.rotation.x = -Math.PI / 2;
-    pitBoxMesh.position.set(box.x, 0.25, box.y);
-    this.scene.add(pitBoxMesh);
+    // All 8 individual Pit Bays — YOUR assigned bay lights up yellow with corner beacons & floating label!
+    for (let slot = 0; slot < 8; slot++) {
+      const bay = getPitBoxForSlot(track, slot);
+      const isMine = slot === playerGridSlot % 8;
+
+      const bayMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(88, 46),
+        new THREE.MeshStandardMaterial({
+          color: isMine ? "#facc15" : "#94a3b8",
+          transparent: true,
+          opacity: isMine ? 0.55 : 0.14,
+          side: THREE.DoubleSide,
+        })
+      );
+      bayMesh.rotation.x = -Math.PI / 2;
+      bayMesh.position.set(bay.x, 0.28, bay.y);
+      this.scene.add(bayMesh);
+
+      if (isMine) {
+        // Yellow border frame + 4 corner beacon posts + floating "YOUR PIT" overhead marker
+        const borderMat = new THREE.MeshBasicMaterial({ color: "#facc15", side: THREE.DoubleSide });
+        const topLine = new THREE.Mesh(new THREE.PlaneGeometry(92, 3), borderMat);
+        topLine.rotation.x = -Math.PI / 2;
+        topLine.position.set(bay.x, 0.32, bay.y - 23);
+        this.scene.add(topLine);
+
+        const botLine = new THREE.Mesh(new THREE.PlaneGeometry(92, 3), borderMat);
+        botLine.rotation.x = -Math.PI / 2;
+        botLine.position.set(bay.x, 0.32, bay.y + 23);
+        this.scene.add(botLine);
+
+        const beaconMat = new THREE.MeshStandardMaterial({
+          color: "#facc15",
+          emissive: "#facc15",
+          emissiveIntensity: 2.2,
+        });
+        for (const cx of [-44, 44]) {
+          for (const cz of [-23, 23]) {
+            const post = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 10, 8), beaconMat);
+            post.position.set(bay.x + cx, 5, bay.y + cz);
+            this.scene.add(post);
+          }
+        }
+
+        const marker = createNameplateSprite("YOUR PIT", "#facc15");
+        marker.position.set(bay.x, 24, bay.y);
+        marker.scale.set(42, 10.5, 1);
+        this.scene.add(marker);
+      }
+    }
   }
 
   private buildStartGantry(track: BuiltTrack): void {
@@ -2012,7 +2022,6 @@ export class RaceRenderer3D {
     this.scene.add(gantry);
   }
 
-  /** Textured Rubber Tyre-Stack Walls + Corrugated Steel Armco Guardrails + Braking Boards */
   private buildCornerBarriersAndBrakingBoards(track: BuiltTrack): void {
     const samples = track.samples;
     const n = samples.length;
@@ -2040,7 +2049,7 @@ export class RaceRenderer3D {
       for (const side of sides) {
         if (side > 0 && Math.abs(s.y - track.data.pitWall.y) < 180) continue;
 
-        const offset = side * (halfW + (isStreet ? 18 : 44));
+        const offset = side * (halfW + (isStreet ? 18 : 40));
         const x1 = s.x + s.nx * offset;
         const z1 = s.y + s.ny * offset;
         const x2 = next.x + next.nx * offset;
@@ -2181,13 +2190,11 @@ export class RaceRenderer3D {
     }
   }
 
-  /** Realistic Grandstand with Sloped Spectator Crowd Deck & Steel Roof Trusses */
   private addGrandstand(x: number, z: number, length: number, rotY: number): void {
     const group = new THREE.Group();
     group.position.set(x, 0, z);
     group.rotation.y = rotY;
 
-    // Concrete rear structure
     const rearWall = new THREE.Mesh(
       new THREE.BoxGeometry(length, 46, 16),
       new THREE.MeshStandardMaterial({ color: "#3b3f47", roughness: 0.85 })
@@ -2197,18 +2204,15 @@ export class RaceRenderer3D {
     rearWall.receiveShadow = true;
     group.add(rearWall);
 
-    // Sloped realistic spectator seating crowd deck!
-    const crowdMat = new THREE.MeshStandardMaterial({
-      map: this.crowdTexture,
-      roughness: 0.9,
-    });
-    const seatingDeck = new THREE.Mesh(new THREE.BoxGeometry(length - 8, 6, 62), crowdMat);
+    const seatingDeck = new THREE.Mesh(
+      new THREE.BoxGeometry(length - 8, 6, 62),
+      new THREE.MeshStandardMaterial({ map: this.crowdTexture, roughness: 0.9 })
+    );
     seatingDeck.position.set(0, 22, 6);
     seatingDeck.rotation.x = 0.56;
     seatingDeck.receiveShadow = true;
     group.add(seatingDeck);
 
-    // Steel support columns holding roof canopy
     const steelMat = new THREE.MeshStandardMaterial({
       color: "#525866",
       metalness: 0.6,
@@ -2222,7 +2226,6 @@ export class RaceRenderer3D {
       group.add(col);
     }
 
-    // Cantilevered steel roof canopy
     const roof = new THREE.Mesh(
       new THREE.BoxGeometry(length + 14, 4, 88),
       new THREE.MeshStandardMaterial({ color: "#7d8590", roughness: 0.55, metalness: 0.35 })
@@ -2235,25 +2238,20 @@ export class RaceRenderer3D {
     this.scene.add(group);
   }
 
-  /**
-   * Realistic Horizon Mountain Ridge + Organic Alpha-Cutout Leafy Forests (NO CARTOON CONES!)
-   */
   private buildRealisticEnvironment(track: BuiltTrack): void {
     const rand = seededRandom(track.data.id.length * 1337 + 42);
     const halfW = track.data.trackWidth * 0.5;
     const isStreet = track.data.id === "harbor-street";
 
-    // 1. Continuous Panoramic Rolling Mountain Ridge Ring (replaces cartoon pyramids!)
     this.scene.add(createPanoramicMountainRing(isStreet));
 
     if (isStreet) {
-      // MONACO HARBOR: Reflective Ocean + Yachts + Window-Grid City Towers
       const sea = new THREE.Mesh(
-        new THREE.PlaneGeometry(14000, 5500),
+        new THREE.PlaneGeometry(22000, 8000),
         new THREE.MeshStandardMaterial({ color: "#026aa7", roughness: 0.14, metalness: 0.62 })
       );
       sea.rotation.x = -Math.PI / 2;
-      sea.position.set(0, 0.15, 3600);
+      sea.position.set(0, 0.15, 5200);
       this.scene.add(sea);
 
       const yachtHullMat = new THREE.MeshStandardMaterial({
@@ -2262,9 +2260,9 @@ export class RaceRenderer3D {
         metalness: 0.25,
       });
       const yachtDeckMat = new THREE.MeshStandardMaterial({ color: "#0f172a", roughness: 0.3 });
-      for (let i = 0; i < 14; i++) {
-        const yx = -2400 + i * 380 + (rand() - 0.5) * 120;
-        const yz = 1800 + rand() * 850;
+      for (let i = 0; i < 16; i++) {
+        const yx = -3600 + i * 480 + (rand() - 0.5) * 140;
+        const yz = 2600 + rand() * 1200;
         const yacht = new THREE.Group();
         yacht.position.set(yx, 0, yz);
         yacht.rotation.y = (rand() - 0.5) * 0.5;
@@ -2284,25 +2282,25 @@ export class RaceRenderer3D {
         roughness: 0.68,
         metalness: 0.12,
       });
-      const bldgMesh = new THREE.InstancedMesh(bldgGeo, bldgMat, 140);
+      const bldgMesh = new THREE.InstancedMesh(bldgGeo, bldgMat, 160);
       const palette = ["#cbd5e1", "#e5d5b5", "#e2c4a8", "#b8c2cc", "#d9c89e", "#94a3b8"];
       const color = new THREE.Color();
       const dummy = new THREE.Object3D();
 
       let placed = 0;
-      for (let attempt = 0; attempt < 900 && placed < 140; attempt++) {
+      for (let attempt = 0; attempt < 1100 && placed < 160; attempt++) {
         const sample = track.samples[Math.floor(rand() * track.samples.length)];
         const side = rand() > 0.5 ? 1 : -1;
-        const dist = halfW + 115 + rand() * 520;
-        const bx = sample.x + sample.nx * side * dist + (rand() - 0.5) * 160;
-        const bz = sample.y + sample.ny * side * dist + (rand() - 0.5) * 160;
+        const dist = halfW + 125 + rand() * 680;
+        const bx = sample.x + sample.nx * side * dist + (rand() - 0.5) * 180;
+        const bz = sample.y + sample.ny * side * dist + (rand() - 0.5) * 180;
 
-        if (bz > 1600) continue;
-        if (!this.isClearOfTrack(bx, bz, track, halfW + 95)) continue;
+        if (bz > 2350) continue;
+        if (!this.isClearOfTrack(bx, bz, track, halfW + 100)) continue;
 
-        const w = 65 + rand() * 75;
-        const d = 65 + rand() * 75;
-        const h = 85 + rand() * 210;
+        const w = 70 + rand() * 85;
+        const d = 70 + rand() * 85;
+        const h = 95 + rand() * 230;
 
         dummy.position.set(bx, h * 0.5, bz);
         dummy.rotation.set(0, rand() * Math.PI, 0);
@@ -2313,11 +2311,10 @@ export class RaceRenderer3D {
         placed++;
       }
       bldgMesh.count = placed;
-      bldgMesh.castShadow = true;
+      bldgMesh.castShadow = false;
       bldgMesh.receiveShadow = true;
       this.scene.add(bldgMesh);
     } else {
-      // SILVERSTONE & MONZA: 480 Realistic Organic Alpha-Cutout Leafy Trees (ZERO cones!)
       const isCypress = track.data.id === "monza-temple";
       const maxTrees = 520;
       const treeGeo = createStarTreeCardGeometry(isCypress ? 64 : 88, isCypress ? 132 : 118);
@@ -2335,17 +2332,17 @@ export class RaceRenderer3D {
       const dummy = new THREE.Object3D();
 
       let placed = 0;
-      for (let attempt = 0; attempt < 2600 && placed < maxTrees; attempt++) {
-        const nearTrack = rand() < 0.74;
+      for (let attempt = 0; attempt < 3000 && placed < maxTrees; attempt++) {
+        const nearTrack = rand() < 0.72;
         let tx: number;
         let tz: number;
 
         if (nearTrack) {
           const s = track.samples[Math.floor(rand() * track.samples.length)];
           const side = rand() > 0.5 ? 1 : -1;
-          const dist = halfW + 100 + rand() * 520;
-          tx = s.x + s.nx * side * dist + (rand() - 0.5) * 150;
-          tz = s.y + s.ny * side * dist + (rand() - 0.5) * 150;
+          const dist = halfW + 105 + rand() * 580;
+          tx = s.x + s.nx * side * dist + (rand() - 0.5) * 160;
+          tz = s.y + s.ny * side * dist + (rand() - 0.5) * 160;
         } else {
           tx = (rand() - 0.5) * 11500;
           tz = (rand() - 0.5) * 7600;
@@ -2364,6 +2361,7 @@ export class RaceRenderer3D {
       }
 
       treeInstances.count = placed;
+      // Disable alpha-tested tree shadow casting for locked 60 FPS on laptops!
       treeInstances.castShadow = false;
       treeInstances.receiveShadow = true;
       this.scene.add(treeInstances);

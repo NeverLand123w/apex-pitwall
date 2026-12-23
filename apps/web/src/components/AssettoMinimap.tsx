@@ -21,6 +21,7 @@ interface AssettoMinimapProps {
   nearestSampleIndex: number;
   playerColor: string;
   rivals: MinimapDot[];
+  pitBoxPoint?: { x: number; y: number };
   mode: MinimapMode;
   onCycleMode: () => void;
 }
@@ -33,6 +34,7 @@ export function AssettoMinimap({
   nearestSampleIndex,
   playerColor,
   rivals,
+  pitBoxPoint,
   mode,
   onCycleMode,
 }: AssettoMinimapProps) {
@@ -69,9 +71,9 @@ export function AssettoMinimap({
         amberCornerPath: amberD,
         redCornerPath: redD,
         sfPt: track.samples[track.startFinishIndex],
-        pitBoxPt: track.pitBoxPoint,
+        pitBoxPt: pitBoxPoint ?? track.pitBoxPoint,
       };
-    }, [track]);
+    }, [track, pitBoxPoint]);
 
   const upcomingCallout = useMemo(() => {
     const n = track.samples.length;
@@ -94,8 +96,9 @@ export function AssettoMinimap({
   if (mode === "HIDDEN") {
     return (
       <button
+        onMouseDown={(e) => e.preventDefault()}
         onClick={onCycleMode}
-        className="absolute bottom-4 left-4 z-20 rounded-lg border border-zinc-800 bg-zinc-950/85 px-3 py-1.5 font-mono text-[11px] font-bold text-zinc-300 backdrop-blur-md hover:border-zinc-600 hover:text-white"
+        className="absolute bottom-4 left-4 z-20 rounded-md bg-[#12161c]/90 px-3 py-1.5 font-mono text-[11px] font-bold text-zinc-300 ring-1 ring-white/10 hover:text-white"
       >
         MAP OFF (N)
       </button>
@@ -106,9 +109,10 @@ export function AssettoMinimap({
   const followViewBox = `${-zoomSpan} ${-zoomSpan * 1.15} ${zoomSpan * 2} ${zoomSpan * 1.75}`;
 
   return (
-    <div className="absolute bottom-4 left-4 z-20 w-60 overflow-hidden rounded-xl border border-zinc-800/90 bg-zinc-950/85 font-mono shadow-2xl backdrop-blur-md">
-      <div className="flex items-center justify-between border-b border-zinc-800/80 px-2.5 py-1.5 text-[10px]">
+    <div className="absolute bottom-4 left-4 z-20 w-60 overflow-hidden rounded-md bg-[#12161c]/90 font-mono shadow-2xl ring-1 ring-white/10">
+      <div className="flex items-center justify-between border-b border-white/10 px-2.5 py-1.5 text-[10px]">
         <button
+          onMouseDown={(e) => e.preventDefault()}
           onClick={onCycleMode}
           className="font-bold tracking-wider text-zinc-200 hover:text-emerald-400"
           title="Switch Minimap Mode (N)"
@@ -123,12 +127,14 @@ export function AssettoMinimap({
         {mode === "FOLLOW" && (
           <div className="flex items-center gap-1">
             <button
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => setZoomSpan((z) => Math.max(700, z - 200))}
               className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-bold text-zinc-200 hover:bg-zinc-700"
             >
               +
             </button>
             <button
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => setZoomSpan((z) => Math.min(2400, z + 200))}
               className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-bold text-zinc-200 hover:bg-zinc-700"
             >
@@ -149,7 +155,7 @@ export function AssettoMinimap({
                 strokeWidth="44"
                 strokeLinecap="round"
               />
-              <circle cx={pitBoxPt.x} cy={pitBoxPt.y} r="44" fill="#facc15" />
+              <circle cx={pitBoxPt.x} cy={pitBoxPt.y} r="48" fill="#facc15" />
 
               <polygon
                 points={mainPoints}
@@ -220,7 +226,7 @@ export function AssettoMinimap({
               strokeWidth="105"
               strokeLinecap="round"
             />
-            <circle cx={pitBoxPt.x} cy={pitBoxPt.y} r="120" fill="#facc15" />
+            <circle cx={pitBoxPt.x} cy={pitBoxPt.y} r="125" fill="#facc15" />
 
             <polygon
               points={mainPoints}

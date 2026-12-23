@@ -19,7 +19,7 @@ export interface FiaRaceState {
   totalLaps: number;
   nextCheckpoint: number;
   currentLapMs: number;
-  currentLapInvalidated: boolean; // FIA Art. 33.3: Lap Time Deleted for Track Limits / Cut!
+  currentLapInvalidated: boolean;
   currentSector: 1 | 2 | 3;
   sectorTimesMs: [number | null, number | null, number | null];
   sectorColors: [SectorColor, SectorColor, SectorColor];
@@ -28,16 +28,14 @@ export interface FiaRaceState {
   totalRaceMs: number;
   lapTimesMs: number[];
 
-  // FIA Art. 30.5: Mandatory 2-Compound Rule (waived if WET tyres are used!)
   mandatoryPitStops: number;
   pitStopsDone: number;
   compoundsUsed: TyreCompound[];
   fiaPitCompliant: boolean;
 
-  // FIA Art. 33.3 / 38 / 55: Track Limits, Black & White Flag, Black Flag DSQ
-  trackLimitStrikes: number; // 3 = B&W Flag, 4 = +5s, 5+ = +10s
+  trackLimitStrikes: number;
   blackAndWhiteFlagShown: boolean;
-  disqualifiedDSQ: boolean; // Black Flag at >= 25s steward penalties!
+  disqualifiedDSQ: boolean;
   stewardPenalties: FiaStewardPenalty[];
   fiaPenaltySec: number;
 
@@ -147,18 +145,11 @@ export class FiaRaceController {
     this.state.fiaPitCompliant = metCount && metTwoCompounds;
   }
 
-  /** FIA Art. 33.3: Delete current lap time from best-lap eligibility */
   invalidateCurrentLap(): void {
     this.state.currentLapInvalidated = true;
   }
 
-  /**
-   * Official FIA Art. 33.3 Track Limits Rule:
-   * - Strikes 1-2: Warning + Lap Time Deleted
-   * - Strike 3: Official BLACK & WHITE FLAG (Final Warning)
-   * - Strike 4: +5s Time Penalty
-   * - Strike 5+: +10s Time Penalty
-   */
+  /** FIA Art. 33.3 Track Limits: 3 = B&W Flag, 4 = +5s, 5+ = +10s */
   recordTrackLimitStrike(): {
     strikes: number;
     blackWhiteFlag: boolean;
@@ -183,19 +174,15 @@ export class FiaRaceController {
     return { strikes: s, blackWhiteFlag: false, penaltySec: 0 };
   }
 
-  /** Issue an official FIA Steward Penalty (Black Flag DSQ at >= 25s total penalties!) */
+  /** Penalties stack cleanly onto classified time (no DSQ so everyone finishes!) */
   addStewardPenalty(article: string, reason: string, seconds: number): void {
     this.state.stewardPenalties.push({ article, reason, seconds });
     this.state.fiaPenaltySec += seconds;
     this.state.totalRaceMs += seconds * 1000;
-
-    if (this.state.fiaPenaltySec >= 25 && !this.state.finished) {
-      this.state.disqualifiedDSQ = true;
-    }
   }
 
-  update(prevPos: Vec2, nextPos: Vec2, dt: number): boolean {
-    if (this.state.finished || this.state.disqualifiedDSQ) return false;
+  update(prevPos: Vec2, nextPos: Vec2, dt: number, inPitLane = false): boolean {
+    if (this.state.finished) return false;
 
     if (this.state.startPhase === "LIGHTS") {
       if (this.syncedLightsOutAt !== null) {
@@ -229,6 +216,16 @@ export class FiaRaceController {
     this.state.currentLapMs += dtMs;
     this.state.totalRaceMs += dtMs;
 
+    // If the car already completed S1 & S2 and peeled off into the pit lane,
+    // unlock checkpoint 0 so crossing Start/Finish inside the pit lane counts the lap!
+    if (
+      inPitLane &&
+      this.state.hasCrossedStartLine &&
+      this.state.nextCheckpoint >= this.checkpoints.length - 2
+    ) {
+      this.state.nextCheckpoint = 0;
+    }
+
     const expectedIdx = this.state.nextCheckpoint;
     const gate = this.expandedGates[expectedIdx];
     if (!segmentsIntersect(prevPos, nextPos, gate.a, gate.b)) {
@@ -254,7 +251,6 @@ export class FiaRaceController {
       this.state.lapTimesMs.push(completedTime);
       this.state.lastLapMs = completedTime;
 
-      // Only valid (non-deleted) laps count as official Fastest Lap!
       if (
         !this.state.currentLapInvalidated &&
         (this.state.bestLapMs === null || completedTime < this.state.bestLapMs)

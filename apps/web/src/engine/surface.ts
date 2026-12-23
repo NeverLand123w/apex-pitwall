@@ -4,7 +4,7 @@ import type { BuiltTrack } from "./tracks/circuits";
 export interface SurfaceQueryResult {
   surface: SurfaceType;
   distFromCenter: number;
-  signedOffset: number; // + right of centerline, - left of centerline
+  signedOffset: number;
   nearestSampleIndex: number;
   curvature: number;
   isCuttingInsideCorner: boolean;
@@ -15,7 +15,8 @@ export interface SurfaceQueryResult {
 export function detectSurface(
   x: number,
   y: number,
-  track: BuiltTrack
+  track: BuiltTrack,
+  customPitBox?: { x: number; y: number }
 ): SurfaceQueryResult {
   const halfTrackW = track.data.trackWidth * 0.5;
   const kerbW = track.data.kerbWidth;
@@ -39,13 +40,17 @@ export function detectSurface(
   const signedOffset =
     (x - nearestSample.x) * nearestSample.nx + (y - nearestSample.y) * nearestSample.ny;
 
-  // Inside apex of a corner shares the same sign as curvature!
   const isCorner = Math.abs(nearestSample.curvature) >= 0.022;
   const onInsideSide = signedOffset * nearestSample.curvature > 0;
   const isCuttingInsideCorner =
     isCorner && onInsideSide && distFromCenter > halfTrackW + kerbW + 6;
 
-  // Check pit lane corridor & pit box
+  // Check personal pit box rectangle (slightly generous around the 82x42 painted yellow bay)
+  const activeBox = customPitBox ?? track.pitBoxPoint;
+  const inPitBox =
+    Math.abs(x - activeBox.x) <= 54 && Math.abs(y - activeBox.y) <= 36;
+
+  // Check full pit-lane corridor (widened from 34 -> 42 to match 68-unit pit asphalt)
   let pitDistSq = Infinity;
   for (let i = 0; i < track.pitSamples.length; i++) {
     const dx = x - track.pitSamples[i].x;
@@ -55,9 +60,7 @@ export function detectSurface(
   }
 
   const pitDist = Math.sqrt(pitDistSq);
-  const boxDist = Math.hypot(x - track.pitBoxPoint.x, y - track.pitBoxPoint.y);
-  const inPitBox = boxDist <= 42;
-  const inPitLane = pitDist <= 34 && distFromCenter > halfTrackW - 6;
+  const inPitLane = inPitBox || (pitDist <= 42 && distFromCenter > halfTrackW - 6);
 
   if (inPitLane) {
     return {
