@@ -4,15 +4,14 @@ import type { BuiltTrack } from "./tracks/circuits";
 export interface SurfaceQueryResult {
   surface: SurfaceType;
   distFromCenter: number;
+  signedOffset: number; // + right of centerline, - left of centerline
   nearestSampleIndex: number;
+  curvature: number;
+  isCuttingInsideCorner: boolean;
   inPitLane: boolean;
   inPitBox: boolean;
 }
 
-/**
- * Determines which surface the car is currently on (TRACK, KERB, GRASS, PIT_LANE)
- * using the dense sampled spline points of the circuit and pit lane.
- */
 export function detectSurface(
   x: number,
   y: number,
@@ -21,7 +20,6 @@ export function detectSurface(
   const halfTrackW = track.data.trackWidth * 0.5;
   const kerbW = track.data.kerbWidth;
 
-  // 1. Find nearest main circuit centerline sample
   let bestDistSq = Infinity;
   let nearestIdx = 0;
   const samples = track.samples;
@@ -37,8 +35,17 @@ export function detectSurface(
   }
 
   const distFromCenter = Math.sqrt(bestDistSq);
+  const nearestSample = samples[nearestIdx];
+  const signedOffset =
+    (x - nearestSample.x) * nearestSample.nx + (y - nearestSample.y) * nearestSample.ny;
 
-  // 2. Check pit lane corridor & pit box
+  // Inside apex of a corner shares the same sign as curvature!
+  const isCorner = Math.abs(nearestSample.curvature) >= 0.022;
+  const onInsideSide = signedOffset * nearestSample.curvature > 0;
+  const isCuttingInsideCorner =
+    isCorner && onInsideSide && distFromCenter > halfTrackW + kerbW + 6;
+
+  // Check pit lane corridor & pit box
   let pitDistSq = Infinity;
   for (let i = 0; i < track.pitSamples.length; i++) {
     const dx = x - track.pitSamples[i].x;
@@ -50,15 +57,16 @@ export function detectSurface(
   const pitDist = Math.sqrt(pitDistSq);
   const boxDist = Math.hypot(x - track.pitBoxPoint.x, y - track.pitBoxPoint.y);
   const inPitBox = boxDist <= 42;
-
-  // Pit lane takes precedence once the car branches off the main asphalt
   const inPitLane = pitDist <= 34 && distFromCenter > halfTrackW - 6;
 
   if (inPitLane) {
     return {
       surface: "PIT_LANE",
       distFromCenter,
+      signedOffset,
       nearestSampleIndex: nearestIdx,
+      curvature: nearestSample.curvature,
+      isCuttingInsideCorner: false,
       inPitLane: true,
       inPitBox,
     };
@@ -68,21 +76,25 @@ export function detectSurface(
     return {
       surface: "TRACK",
       distFromCenter,
+      signedOffset,
       nearestSampleIndex: nearestIdx,
+      curvature: nearestSample.curvature,
+      isCuttingInsideCorner: false,
       inPitLane: false,
       inPitBox: false,
     };
   }
 
-  // Kerb zone right outside track edge on corners
-  const nearestSample = samples[nearestIdx];
   const onCornerKerb =
-    distFromCenter <= halfTrackW + kerbW && Math.abs(nearestSample.curvature) >= 0.025;
+    distFromCenter <= halfTrackW + kerbW && Math.abs(nearestSample.curvature) >= 0.022;
 
   return {
     surface: onCornerKerb ? "KERB" : "GRASS",
     distFromCenter,
+    signedOffset,
     nearestSampleIndex: nearestIdx,
+    curvature: nearestSample.curvature,
+    isCuttingInsideCorner,
     inPitLane: false,
     inPitBox: false,
   };

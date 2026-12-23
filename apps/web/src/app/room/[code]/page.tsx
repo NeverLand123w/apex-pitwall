@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useCallback, useEffect, useRef, useState } from "react";
+import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type {
   AiDifficultyTier,
@@ -188,6 +188,14 @@ export default function MultiplayerRoomPage({
     setTimeout(() => setCopied(false), 2000);
   };
 
+  // Convert server's lightsOutAt using serverTime -> ZERO PC clock-skew desync!
+  const localLightsOutAt = useMemo(() => {
+    if (room?.status !== "RACING" || !room.lightsOutAt) return null;
+    const serverNow = room.serverTime ?? Date.now();
+    const remainMs = Math.max(0, room.lightsOutAt - serverNow);
+    return Date.now() + remainMs;
+  }, [room?.status, room?.lightsOutAt, room?.serverTime]);
+
   if (error && !room) {
     return (
       <main className="flex min-h-screen flex-col items-center justify-center bg-zinc-950 p-6 text-zinc-100">
@@ -221,7 +229,7 @@ export default function MultiplayerRoomPage({
         <GrandPrixRace
           isMultiplayer
           raceSeed={room.raceSeed ?? undefined}
-          syncedLightsOutAt={room.lightsOutAt}
+          syncedLightsOutAt={localLightsOutAt}
           trackId={room.settings.trackId}
           totalLaps={room.settings.totalLaps}
           mandatoryPitStops={room.settings.mandatoryPitStops}

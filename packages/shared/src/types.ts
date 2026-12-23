@@ -158,6 +158,7 @@ export interface RaceRoomState {
   players: RacerLobbyPlayer[];
   raceSeed: number | null;
   lightsOutAt: number | null;
+  serverTime?: number;
 }
 
 export interface CarNetSnapshot {

@@ -1125,7 +1125,7 @@ export class RaceRenderer3D {
         this.hasRealHdrSky = true;
       },
       undefined,
-      () => {}
+      () => { }
     );
 
     const gltfLoader = new GLTFLoader();
@@ -1151,7 +1151,7 @@ export class RaceRenderer3D {
         }
       },
       undefined,
-      () => {}
+      () => { }
     );
 
     const texLoader = new THREE.TextureLoader();
@@ -1172,7 +1172,7 @@ export class RaceRenderer3D {
         this.trackAsphaltMat.needsUpdate = true;
       },
       undefined,
-      () => {}
+      () => { }
     );
     texLoader.load(
       ASSET_PATHS.ASPHALT_NORMAL,
@@ -1185,7 +1185,7 @@ export class RaceRenderer3D {
         this.trackAsphaltMat.needsUpdate = true;
       },
       undefined,
-      () => {}
+      () => { }
     );
     texLoader.load(
       ASSET_PATHS.ASPHALT_ROUGHNESS,
@@ -1196,7 +1196,7 @@ export class RaceRenderer3D {
         this.trackAsphaltMat.needsUpdate = true;
       },
       undefined,
-      () => {}
+      () => { }
     );
 
     if (!isStreet) {
@@ -1217,7 +1217,7 @@ export class RaceRenderer3D {
           this.groundMat.needsUpdate = true;
         },
         undefined,
-        () => {}
+        () => { }
       );
       texLoader.load(
         ASSET_PATHS.GRASS_NORMAL,
@@ -1229,7 +1229,7 @@ export class RaceRenderer3D {
           this.groundMat.needsUpdate = true;
         },
         undefined,
-        () => {}
+        () => { }
       );
       texLoader.load(
         ASSET_PATHS.GRASS_ROUGHNESS,
@@ -1240,7 +1240,7 @@ export class RaceRenderer3D {
           this.groundMat.needsUpdate = true;
         },
         undefined,
-        () => {}
+        () => { }
       );
     }
   }
@@ -1529,8 +1529,20 @@ export class RaceRenderer3D {
       }
 
       rig.root.visible = true;
-      rig.root.position.set(r.x, 0.28, r.y);
-      rig.root.rotation.y = -r.angle;
+      const dxR = r.x - rig.root.position.x;
+      const dzR = r.y - rig.root.position.z;
+      if (dxR * dxR + dzR * dzR > 260 * 260) {
+        // Snap immediately on spawn or Tow to Garage teleport
+        rig.root.position.set(r.x, 0.28, r.y);
+        rig.root.rotation.y = -r.angle;
+      } else {
+        const netLerp = 1 - Math.exp(-16 * safeDt);
+        rig.root.position.x += dxR * netLerp;
+        rig.root.position.y = 0.28;
+        rig.root.position.z += dzR * netLerp;
+        const targetYaw = -r.angle;
+        rig.root.rotation.y += shortestAngleDelta(rig.root.rotation.y, targetYaw) * netLerp;
+      }
       rig.wheelSpin += (r.speed / 4.2) * dt;
       rig.flPivot.rotation.y = -r.steerAngle * 0.7;
       rig.frPivot.rotation.y = -r.steerAngle * 0.7;

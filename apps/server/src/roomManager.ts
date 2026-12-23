@@ -184,8 +184,11 @@ export class RoomManager {
     internal.state.players.forEach((p, idx) => {
       p.gridSlot = idx;
     });
+    const now = Date.now();
     internal.state.status = "RACING";
     internal.state.raceSeed = Math.floor(Math.random() * 999_999) + 1;
+    internal.state.lightsOutAt = now + 4600;
+    internal.state.serverTime = now;
     internal.state.lightsOutAt = Date.now() + 4600;
     internal.lastSnapshotByPlayer.clear();
     return { ok: true, room: internal.state };

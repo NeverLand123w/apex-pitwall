@@ -1,8 +1,10 @@
 import type { Checkpoint, TyreCompound, Vec2 } from "@apex/shared";
 
 export type SectorColor = "NONE" | "YELLOW" | "GREEN" | "PURPLE";
+export type FiaActiveFlag = "GREEN" | "YELLOW" | "BLACK_WHITE" | "BLUE" | "SC" | "BLACK_DSQ";
 
 export interface FiaStewardPenalty {
+  article: string;
   reason: string;
   seconds: number;
 }
@@ -17,6 +19,7 @@ export interface FiaRaceState {
   totalLaps: number;
   nextCheckpoint: number;
   currentLapMs: number;
+  currentLapInvalidated: boolean; // FIA Art. 33.3: Lap Time Deleted for Track Limits / Cut!
   currentSector: 1 | 2 | 3;
   sectorTimesMs: [number | null, number | null, number | null];
   sectorColors: [SectorColor, SectorColor, SectorColor];
@@ -25,12 +28,16 @@ export interface FiaRaceState {
   totalRaceMs: number;
   lapTimesMs: number[];
 
+  // FIA Art. 30.5: Mandatory 2-Compound Rule (waived if WET tyres are used!)
   mandatoryPitStops: number;
   pitStopsDone: number;
   compoundsUsed: TyreCompound[];
   fiaPitCompliant: boolean;
 
-  trackLimitStrikes: number;
+  // FIA Art. 33.3 / 38 / 55: Track Limits, Black & White Flag, Black Flag DSQ
+  trackLimitStrikes: number; // 3 = B&W Flag, 4 = +5s, 5+ = +10s
+  blackAndWhiteFlagShown: boolean;
+  disqualifiedDSQ: boolean; // Black Flag at >= 25s steward penalties!
   stewardPenalties: FiaStewardPenalty[];
   fiaPenaltySec: number;
 
@@ -98,6 +105,7 @@ export class FiaRaceController {
       totalLaps,
       nextCheckpoint: 0,
       currentLapMs: 0,
+      currentLapInvalidated: false,
       currentSector: 1,
       sectorTimesMs: [null, null, null],
       sectorColors: ["NONE", "NONE", "NONE"],
@@ -110,6 +118,8 @@ export class FiaRaceController {
       compoundsUsed: [startingCompound],
       fiaPitCompliant: mandatoryPitStops === 0,
       trackLimitStrikes: 0,
+      blackAndWhiteFlagShown: false,
+      disqualifiedDSQ: false,
       stewardPenalties: [],
       fiaPenaltySec: 0,
       finished: false,
@@ -124,34 +134,68 @@ export class FiaRaceController {
     this.state = this.makeInitialState(totalLaps, mandatoryPitStops, startingCompound);
   }
 
+  /** FIA Art. 30.5: 2 dry compounds required unless WET tyres were used in rain */
   recordPitStop(newCompound: TyreCompound): void {
     this.state.pitStopsDone += 1;
     if (!this.state.compoundsUsed.includes(newCompound)) {
       this.state.compoundsUsed.push(newCompound);
     }
+    const usedWet = this.state.compoundsUsed.includes("WET");
     const metCount = this.state.pitStopsDone >= this.state.mandatoryPitStops;
     const metTwoCompounds =
-      this.state.mandatoryPitStops === 0 || this.state.compoundsUsed.length >= 2;
+      this.state.mandatoryPitStops === 0 || usedWet || this.state.compoundsUsed.length >= 2;
     this.state.fiaPitCompliant = metCount && metTwoCompounds;
   }
 
-  recordTrackLimitStrike(): { strikes: number; penaltyGiven: boolean } {
-    this.state.trackLimitStrikes += 1;
-    if (this.state.trackLimitStrikes >= 4) {
-      this.addStewardPenalty("TRACK LIMITS", 5);
-      return { strikes: this.state.trackLimitStrikes, penaltyGiven: true };
-    }
-    return { strikes: this.state.trackLimitStrikes, penaltyGiven: false };
+  /** FIA Art. 33.3: Delete current lap time from best-lap eligibility */
+  invalidateCurrentLap(): void {
+    this.state.currentLapInvalidated = true;
   }
 
-  addStewardPenalty(reason: string, seconds: number): void {
-    this.state.stewardPenalties.push({ reason, seconds });
+  /**
+   * Official FIA Art. 33.3 Track Limits Rule:
+   * - Strikes 1-2: Warning + Lap Time Deleted
+   * - Strike 3: Official BLACK & WHITE FLAG (Final Warning)
+   * - Strike 4: +5s Time Penalty
+   * - Strike 5+: +10s Time Penalty
+   */
+  recordTrackLimitStrike(): {
+    strikes: number;
+    blackWhiteFlag: boolean;
+    penaltySec: number;
+  } {
+    this.state.trackLimitStrikes += 1;
+    this.state.currentLapInvalidated = true;
+
+    const s = this.state.trackLimitStrikes;
+    if (s === 3) {
+      this.state.blackAndWhiteFlagShown = true;
+      return { strikes: s, blackWhiteFlag: true, penaltySec: 0 };
+    }
+    if (s === 4) {
+      this.addStewardPenalty("Art. 33.3", "TRACK LIMITS (4th VIOLATION)", 5);
+      return { strikes: s, blackWhiteFlag: false, penaltySec: 5 };
+    }
+    if (s >= 5) {
+      this.addStewardPenalty("Art. 33.3", `TRACK LIMITS (${s}th VIOLATION)`, 10);
+      return { strikes: s, blackWhiteFlag: false, penaltySec: 10 };
+    }
+    return { strikes: s, blackWhiteFlag: false, penaltySec: 0 };
+  }
+
+  /** Issue an official FIA Steward Penalty (Black Flag DSQ at >= 25s total penalties!) */
+  addStewardPenalty(article: string, reason: string, seconds: number): void {
+    this.state.stewardPenalties.push({ article, reason, seconds });
     this.state.fiaPenaltySec += seconds;
     this.state.totalRaceMs += seconds * 1000;
+
+    if (this.state.fiaPenaltySec >= 25 && !this.state.finished) {
+      this.state.disqualifiedDSQ = true;
+    }
   }
 
   update(prevPos: Vec2, nextPos: Vec2, dt: number): boolean {
-    if (this.state.finished) return false;
+    if (this.state.finished || this.state.disqualifiedDSQ) return false;
 
     if (this.state.startPhase === "LIGHTS") {
       if (this.syncedLightsOutAt !== null) {
@@ -209,20 +253,26 @@ export class FiaRaceController {
       const completedTime = this.state.currentLapMs;
       this.state.lapTimesMs.push(completedTime);
       this.state.lastLapMs = completedTime;
-      if (this.state.bestLapMs === null || completedTime < this.state.bestLapMs) {
+
+      // Only valid (non-deleted) laps count as official Fastest Lap!
+      if (
+        !this.state.currentLapInvalidated &&
+        (this.state.bestLapMs === null || completedTime < this.state.bestLapMs)
+      ) {
         this.state.bestLapMs = completedTime;
       }
 
       if (this.state.lap >= this.state.totalLaps) {
         this.state.finished = true;
         if (!this.state.fiaPitCompliant) {
-          this.addStewardPenalty("MANDATORY PIT / 2ND COMPOUND MISSED", 20);
+          this.addStewardPenalty("Art. 30.5", "MANDATORY PIT / 2ND COMPOUND MISSED", 20);
         }
         return true;
       }
 
       this.state.lap += 1;
       this.state.currentLapMs = 0;
+      this.state.currentLapInvalidated = false;
       this.sectorStartMs = 0;
       this.state.currentSector = 1;
       this.state.nextCheckpoint = 1;
@@ -238,6 +288,10 @@ export class FiaRaceController {
     this.sectorStartMs = this.state.currentLapMs;
     this.state.sectorTimesMs[sectorIdx] = split;
 
+    if (this.state.currentLapInvalidated) {
+      this.state.sectorColors[sectorIdx] = "YELLOW";
+      return;
+    }
     const prevBest = this.bestSectorsMs[sectorIdx];
     if (prevBest === null || split < prevBest) {
       this.bestSectorsMs[sectorIdx] = split;

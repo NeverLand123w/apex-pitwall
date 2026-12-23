@@ -75,6 +75,7 @@ io.on("connection", (socket) => {
         message: `${parsed.data.displayName} reconnected!`,
       });
     }
+    res.room.serverTime = Date.now();
     cb({ ok: true, room: res.room });
   });
 
