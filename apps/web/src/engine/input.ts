@@ -1,3 +1,4 @@
+// apps/web/src/engine/input.ts
 import type { DriverInput } from "@apex/shared";
 
 export interface KeyBindings {
@@ -28,52 +29,152 @@ const PREVENT_SCROLL_CODES = new Set([
   "Space",
 ]);
 
+function applyDeadzoneCurve(raw: number, deadzone = 0.12): number {
+  const abs = Math.abs(raw);
+  if (abs <= deadzone) return 0;
+  const norm = (abs - deadzone) / (1 - deadzone);
+  // Subtle quadratic curve gives finer precision near center on analog sticks
+  const shaped = Math.pow(Math.min(1, norm), 1.45);
+  return Math.sign(raw) * shaped;
+}
+
 export class InputManager {
   private pressed = new Set<string>();
   private bindings: KeyBindings;
   private onPausePressed?: () => void;
   private onPitTogglePressed?: () => void;
+  private onCameraPressed?: () => void;
 
-  constructor(
-    options?: {
-      bindings?: KeyBindings;
-      onPausePressed?: () => void;
-      onPitTogglePressed?: () => void;
-    }
-  ) {
+  private prevGamepadPause = false;
+  private prevGamepadCam = false;
+  private gamepadConnected = false;
+
+  constructor(options?: {
+    bindings?: KeyBindings;
+    onPausePressed?: () => void;
+    onPitTogglePressed?: () => void;
+    onCameraPressed?: () => void;
+  }) {
     this.bindings = options?.bindings ?? DEFAULT_KEY_BINDINGS;
     this.onPausePressed = options?.onPausePressed;
     this.onPitTogglePressed = options?.onPitTogglePressed;
+    this.onCameraPressed = options?.onCameraPressed;
   }
 
-  /** Hook for future custom key remapping UI */
   setBindings(next: Partial<KeyBindings>): void {
     this.bindings = { ...this.bindings, ...next };
+  }
+
+  isGamepadConnected(): boolean {
+    return this.gamepadConnected;
   }
 
   attach(): void {
     window.addEventListener("keydown", this.handleKeyDown);
     window.addEventListener("keyup", this.handleKeyUp);
     window.addEventListener("blur", this.handleBlur);
+    window.addEventListener("gamepadconnected", this.handleGamepadStatus);
+    window.addEventListener("gamepaddisconnected", this.handleGamepadStatus);
+    this.handleGamepadStatus();
   }
 
   detach(): void {
     window.removeEventListener("keydown", this.handleKeyDown);
     window.removeEventListener("keyup", this.handleKeyUp);
     window.removeEventListener("blur", this.handleBlur);
+    window.removeEventListener("gamepadconnected", this.handleGamepadStatus);
+    window.removeEventListener("gamepaddisconnected", this.handleGamepadStatus);
     this.pressed.clear();
   }
 
   getInput(): DriverInput {
+    const kbThrottle = this.isAnyPressed(this.bindings.throttle);
+    const kbBrake = this.isAnyPressed(this.bindings.brake);
+    const kbLeft = this.isAnyPressed(this.bindings.steerLeft);
+    const kbRight = this.isAnyPressed(this.bindings.steerRight);
+    const kbErs = this.isAnyPressed(this.bindings.ersBoost);
+    const kbPit = this.isAnyPressed(this.bindings.pitRequest);
+
+    const gp = this.pollGamepad();
+    if (!gp) {
+      return {
+        throttle: kbThrottle,
+        brake: kbBrake,
+        steerLeft: kbLeft,
+        steerRight: kbRight,
+        ersBoost: kbErs,
+        pitRequest: kbPit,
+      };
+    }
+
+    const kbSteer = (kbRight ? 1 : 0) - (kbLeft ? 1 : 0);
+    const analogSteer = kbSteer !== 0 ? kbSteer : gp.steer;
+    const analogThrottle = kbThrottle ? 1 : gp.throttle;
+    const analogBrake = kbBrake ? 1 : gp.brake;
+
     return {
-      throttle: this.isAnyPressed(this.bindings.throttle),
-      brake: this.isAnyPressed(this.bindings.brake),
-      steerLeft: this.isAnyPressed(this.bindings.steerLeft),
-      steerRight: this.isAnyPressed(this.bindings.steerRight),
-      ersBoost: this.isAnyPressed(this.bindings.ersBoost),
-      pitRequest: this.isAnyPressed(this.bindings.pitRequest),
+      throttle: analogThrottle > 0.08,
+      brake: analogBrake > 0.08,
+      steerLeft: analogSteer < -0.05,
+      steerRight: analogSteer > 0.05,
+      analogSteer,
+      analogThrottle,
+      analogBrake,
+      ersBoost: kbErs || gp.ers,
+      pitRequest: kbPit,
     };
   }
+
+  private pollGamepad(): {
+    steer: number;
+    throttle: number;
+    brake: number;
+    ers: boolean;
+  } | null {
+    if (typeof navigator === "undefined" || !navigator.getGamepads) return null;
+    const pads = navigator.getGamepads();
+    let pad: Gamepad | null = null;
+    for (let i = 0; i < pads.length; i++) {
+      if (pads[i] && pads[i]!.connected) {
+        pad = pads[i];
+        break;
+      }
+    }
+    this.gamepadConnected = pad !== null;
+    if (!pad) return null;
+
+    // Standard Gamepad layout: Axis 0 = Left Stick X, Button 7 = RT, Button 6 = LT,
+    // Button 0/2 = A/X (ERS), Button 3 = Y (Camera), Button 9 = Start (Pause)
+    const steer = applyDeadzoneCurve(pad.axes[0] ?? 0, 0.12);
+    const rt = pad.buttons[7]?.value ?? 0;
+    const lt = pad.buttons[6]?.value ?? 0;
+    const ers = Boolean(pad.buttons[0]?.pressed || pad.buttons[2]?.pressed);
+
+    const pauseNow = Boolean(pad.buttons[9]?.pressed);
+    if (pauseNow && !this.prevGamepadPause) {
+      this.onPausePressed?.();
+    }
+    this.prevGamepadPause = pauseNow;
+
+    const camNow = Boolean(pad.buttons[3]?.pressed);
+    if (camNow && !this.prevGamepadCam) {
+      this.onCameraPressed?.();
+    }
+    this.prevGamepadCam = camNow;
+
+    return {
+      steer,
+      throttle: rt > 0.05 ? rt : 0,
+      brake: lt > 0.05 ? lt : 0,
+      ers,
+    };
+  }
+
+  private handleGamepadStatus = (): void => {
+    if (typeof navigator === "undefined" || !navigator.getGamepads) return;
+    const pads = navigator.getGamepads();
+    this.gamepadConnected = Array.from(pads).some((p) => p && p.connected);
+  };
 
   private isAnyPressed(codes: string[]): boolean {
     for (const code of codes) {
@@ -87,7 +188,6 @@ export class InputManager {
       e.preventDefault();
     }
 
-    // Trigger edge-detected actions once per key press (ignore key repeat)
     if (!e.repeat) {
       if (this.bindings.pause.includes(e.code)) {
         this.onPausePressed?.();
@@ -105,7 +205,6 @@ export class InputManager {
   };
 
   private handleBlur = (): void => {
-    // Release stuck keys if player alt-tabs
     this.pressed.clear();
   };
 }

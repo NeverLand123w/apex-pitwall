@@ -1,33 +1,49 @@
+// apps/web/src/app/room/[code]/page.tsx
 "use client";
 
 import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import type {
-  AiDifficultyTier,
-  CarHitPayload,
-  CarNetSnapshot,
-  CircuitId,
-  RaceLobbySettings,
-  RaceRoomState,
-  RemoteCarBroadcast,
+import { Saira_Semi_Condensed } from "next/font/google";
+import {
+  RACE_DEFAULTS,
+  type AiDifficultyTier,
+  type CarHitPayload,
+  type CarNetSnapshot,
+  type CircuitId,
+  type GraphicsPreset,
+  type LapCompleteReport,
+  type PitCompleteReport,
+  type RaceLobbySettings,
+  type RaceRoomState,
+  type RemoteCarBroadcast,
 } from "@apex/shared";
 import { TRACK_LIST } from "@/engine/tracks/circuits";
+import { getSavedGraphicsPreset, saveGraphicsPreset } from "@/engine/graphicsConfig";
 import {
+  getReconnectToken,
   getSocket,
   getStoredDisplayName,
   getTabPlayerId,
+  setReconnectToken,
 } from "@/lib/socket";
+import { trackFunnel } from "@/lib/analytics";
+import { CircuitOutline } from "@/components/CircuitOutline";
 import { GrandPrixRace, type RemoteRacerState } from "@/components/GrandPrixRace";
 
+const displayFont = Saira_Semi_Condensed({
+  subsets: ["latin"],
+  weight: ["500", "600", "700"],
+});
+
 const TEAM_COLORS = [
-  "#dc2626",
-  "#2563eb",
-  "#14b8a6",
-  "#f97316",
-  "#10b981",
-  "#eab308",
-  "#a855f7",
-  "#ec4899",
+  { hex: "#dc2626", name: "Crimson" },
+  { hex: "#2563eb", name: "Cobalt" },
+  { hex: "#14b8a6", name: "Teal" },
+  { hex: "#f97316", name: "Papaya" },
+  { hex: "#10b981", name: "Emerald" },
+  { hex: "#eab308", name: "Solar" },
+  { hex: "#a855f7", name: "Violet" },
+  { hex: "#ec4899", name: "Magenta" },
 ];
 
 function toRemoteRacer(car: RemoteCarBroadcast): RemoteRacerState {
@@ -57,12 +73,15 @@ export default function MultiplayerRoomPage({
 }) {
   const { code } = use(params);
   const roomCode = code.toUpperCase();
-  const playerId = getTabPlayerId();
 
+  const [playerId, setPlayerId] = useState<string>("");
+  const [graphicsPreset, setGraphicsPreset] = useState<GraphicsPreset>("MEDIUM");
   const [room, setRoom] = useState<RaceRoomState | null>(null);
+  const [restoreState, setRestoreState] = useState<CarNetSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
 
   const remoteFriendsRef = useRef<Map<string, RemoteRacerState>>(new Map());
   const syncedAiRef = useRef<RemoteRacerState[]>([]);
@@ -71,6 +90,14 @@ export default function MultiplayerRoomPage({
   const [remoteRacers, setRemoteRacers] = useState<RemoteRacerState[]>([]);
 
   useEffect(() => {
+    setPlayerId(getTabPlayerId());
+    setGraphicsPreset(getSavedGraphicsPreset());
+  }, []);
+
+  useEffect(() => {
+    if (!playerId) return;
+
+    trackFunnel("lobby_entered", { roomCode });
     const socket = getSocket();
     const displayName = getStoredDisplayName() || "Racer";
 
@@ -79,6 +106,7 @@ export default function MultiplayerRoomPage({
         remoteFriendsRef.current.clear();
         syncedAiRef.current = [];
         setRemoteRacers([]);
+        setRestoreState(null);
       }
       setRoom(next);
     };
@@ -103,11 +131,33 @@ export default function MultiplayerRoomPage({
       setTimeout(() => setNotice(null), 4500);
     };
 
+    const joinNow = () => {
+      socket.emit(
+        "room:join",
+        {
+          code: roomCode,
+          displayName,
+          playerId,
+          reconnectToken: getReconnectToken(roomCode),
+        },
+        (res) => {
+          if (!res.ok) setError(res.error);
+          else {
+            setReconnectToken(res.room.code, res.reconnectToken);
+            if (res.restoreState) setRestoreState(res.restoreState);
+            setRoom(res.room);
+            setError(null);
+          }
+        }
+      );
+    };
+
     socket.on("room:state", handleRoomState);
     socket.on("race:carState", handleCarState);
     socket.on("race:aiState", handleAiState);
     socket.on("race:gotHit", handleGotHit);
     socket.on("room:notice", handleNotice);
+    socket.on("connect", joinNow);
 
     const flushTimer = setInterval(() => {
       if (dirtyRef.current) {
@@ -116,18 +166,7 @@ export default function MultiplayerRoomPage({
       }
     }, 50);
 
-    const joinNow = () => {
-      socket.emit("room:join", { code: roomCode, displayName, playerId }, (res) => {
-        if (!res.ok) setError(res.error);
-        else {
-          setRoom(res.room);
-          setError(null);
-        }
-      });
-    };
-
     if (socket.connected) joinNow();
-    else socket.once("connect", joinNow);
 
     return () => {
       clearInterval(flushTimer);
@@ -136,6 +175,7 @@ export default function MultiplayerRoomPage({
       socket.off("race:aiState", handleAiState);
       socket.off("race:gotHit", handleGotHit);
       socket.off("room:notice", handleNotice);
+      socket.off("connect", joinNow);
     };
   }, [roomCode, playerId]);
 
@@ -151,44 +191,63 @@ export default function MultiplayerRoomPage({
     getSocket().emit("race:hit", hit);
   }, []);
 
+  const handleLapComplete = useCallback((report: LapCompleteReport) => {
+    getSocket().emit("race:lapComplete", report);
+  }, []);
+
+  const handlePitComplete = useCallback((report: PitCompleteReport) => {
+    getSocket().emit("race:pitComplete", report);
+  }, []);
+
   const handleRegisterGotHit = useCallback((fn: (hit: CarHitPayload) => void) => {
     gotHitHandlerRef.current = fn;
   }, []);
 
   const updateSettings = (partial: Partial<RaceLobbySettings>) => {
+    if (!playerId) return;
     getSocket().emit("room:updateSettings", { code: roomCode, playerId, settings: partial });
   };
 
   const handlePickColor = (color: string) => {
+    if (!playerId) return;
     getSocket().emit("room:setColor", { code: roomCode, playerId, color });
   };
 
   const handleToggleReady = () => {
+    if (!playerId) return;
     const me = room?.players.find((p) => p.id === playerId);
     if (!me) return;
     getSocket().emit("room:setReady", { code: roomCode, playerId, ready: !me.ready });
   };
 
   const handleStartRace = () => {
+    if (!playerId) return;
     remoteFriendsRef.current.clear();
     syncedAiRef.current = [];
     setRemoteRacers([]);
+    setRestoreState(null);
     getSocket().emit("room:start", { code: roomCode, playerId }, (res) => {
       if (!res.ok) setError(res.error);
     });
   };
 
   const handleReturnLobby = () => {
+    if (!playerId) return;
     getSocket().emit("room:returnLobby", { code: roomCode, playerId });
   };
 
   const handleCopyInvite = async () => {
     await navigator.clipboard.writeText(`${window.location.origin}/join/${roomCode}`);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 2200);
   };
 
-  // Convert server's lightsOutAt using serverTime -> ZERO PC clock-skew desync!
+  const handleCopyCode = async () => {
+    await navigator.clipboard.writeText(roomCode);
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 1800);
+  };
+
   const localLightsOutAt = useMemo(() => {
     if (room?.status !== "RACING" || !room.lightsOutAt) return null;
     const serverNow = room.serverTime ?? Date.now();
@@ -198,23 +257,26 @@ export default function MultiplayerRoomPage({
 
   if (error && !room) {
     return (
-      <main className="flex min-h-screen flex-col items-center justify-center bg-zinc-950 p-6 text-zinc-100">
-        <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-6 text-center">
-          <p className="text-sm text-red-400">{error}</p>
+      <main className="flex min-h-screen flex-col items-center justify-center bg-[#08090d] p-6 text-zinc-100">
+        <div className="w-full max-w-sm rounded-2xl border border-zinc-800 bg-[#11141c] p-6 text-center shadow-2xl">
+          <div className="font-mono text-xs font-bold uppercase text-red-400">
+            Could Not Join Room
+          </div>
+          <p className="mt-2 text-sm text-zinc-200">{error}</p>
           <Link
             href="/"
-            className="mt-4 inline-block rounded-lg bg-zinc-800 px-4 py-2 text-xs font-semibold text-white"
+            className="mt-5 block w-full rounded-xl bg-red-600 py-2.5 font-mono text-xs font-black uppercase tracking-wider text-white hover:bg-red-500"
           >
-            Back to Main Menu
+            Back to Home
           </Link>
         </div>
       </main>
     );
   }
 
-  if (!room) {
+  if (!room || !playerId) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-zinc-950 font-mono text-sm text-zinc-400">
+      <main className="flex min-h-screen items-center justify-center bg-[#08090d] font-mono text-sm text-zinc-400">
         Connecting to Paddock {roomCode}...
       </main>
     );
@@ -222,6 +284,8 @@ export default function MultiplayerRoomPage({
 
   const me = room.players.find((p) => p.id === playerId);
   const isHost = room.hostId === playerId;
+  const totalGridCars = room.players.length + room.effectiveAiCount;
+  const readyCount = room.players.filter((p) => p.ready || p.id === room.hostId).length;
 
   if (room.status === "RACING" && me) {
     return (
@@ -230,10 +294,11 @@ export default function MultiplayerRoomPage({
           isMultiplayer
           raceSeed={room.raceSeed ?? undefined}
           syncedLightsOutAt={localLightsOutAt}
+          restoreState={restoreState}
           trackId={room.settings.trackId}
           totalLaps={room.settings.totalLaps}
           mandatoryPitStops={room.settings.mandatoryPitStops}
-          aiCount={isHost ? room.settings.aiCount : 0}
+          aiCount={isHost ? room.effectiveAiCount : 0}
           aiDifficulty={room.settings.aiDifficulty}
           playerName={me.displayName}
           playerColor={me.color}
@@ -243,6 +308,8 @@ export default function MultiplayerRoomPage({
           onHostAiEmit={isHost ? handleEmitHostAi : undefined}
           onHitRemoteCar={handleHitRemoteCar}
           onRegisterGotHitHandler={handleRegisterGotHit}
+          onLapComplete={handleLapComplete}
+          onPitComplete={handlePitComplete}
           onExitToLobby={isHost ? handleReturnLobby : undefined}
         />
         {notice && (
@@ -255,251 +322,371 @@ export default function MultiplayerRoomPage({
   }
 
   return (
-    <main className="min-h-screen bg-zinc-950 p-6 text-zinc-100">
-      <div className="mx-auto max-w-5xl">
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-4">
-          <div>
-            <p className="text-[10px] font-bold uppercase tracking-widest text-red-500">
-              Multiplayer Grand Prix Paddock
-            </p>
+    <div
+      className="min-h-screen bg-[#08090d] text-zinc-100"
+      style={{
+        backgroundImage:
+          "radial-gradient(ellipse at 80% 0%, rgba(14, 165, 233, 0.14), transparent 50%), linear-gradient(rgba(255,255,255,0.02) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px)",
+        backgroundSize: "100% 100%, 56px 56px, 56px 56px",
+      }}
+    >
+      {/* Top Paddock Header */}
+      <header className="border-b border-white/10 bg-[#0b0d13]/85 backdrop-blur-md">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
+          <div className="flex flex-wrap items-center gap-4">
             <div className="flex items-center gap-3">
-              <h1 className="font-mono text-3xl font-black tracking-widest text-amber-400">
-                {room.code}
-              </h1>
-              <button
-                onClick={handleCopyInvite}
-                className="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-bold text-zinc-100 hover:bg-zinc-700"
-              >
-                {copied ? "Invite Link Copied!" : "Copy Invite Link"}
-              </button>
+              <div className="h-8 w-1.5 -skew-x-12 bg-sky-500" />
+              <div>
+                <p className="font-mono text-[10px] font-bold uppercase tracking-[0.22em] text-sky-400">
+                  Private Race Lobby
+                </p>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleCopyCode}
+                    title="Click to copy 4-letter code"
+                    className="font-mono text-3xl font-black tracking-widest text-amber-400 transition hover:text-amber-300"
+                  >
+                    {room.code}
+                  </button>
+                  {copiedCode && (
+                    <span className="font-mono text-[10px] font-bold text-emerald-400">
+                      CODE COPIED
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
+
+            <button
+              type="button"
+              onClick={handleCopyInvite}
+              className={`rounded-xl px-4 py-2.5 font-mono text-xs font-black uppercase tracking-wider transition ${copiedLink
+                  ? "border border-emerald-400 bg-emerald-500/20 text-emerald-300"
+                  : "bg-sky-500 text-zinc-950 shadow-lg shadow-sky-500/20 hover:bg-sky-400"
+                }`}
+            >
+              {copiedLink ? "✓ Invite Link Copied — Send to Friends!" : "Copy Invite Link"}
+            </button>
           </div>
 
-          <Link
-            href="/"
-            className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-semibold text-zinc-400 hover:text-white"
-          >
-            Leave Paddock
-          </Link>
-        </header>
+          <div className="flex items-center gap-3">
+            <div className="hidden items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 p-1 font-mono text-[11px] sm:flex">
+              {(["LOW", "MEDIUM", "HIGH"] as GraphicsPreset[]).map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => {
+                    setGraphicsPreset(preset);
+                    saveGraphicsPreset(preset);
+                  }}
+                  className={`rounded px-2 py-1 font-bold ${graphicsPreset === preset
+                      ? "bg-zinc-200 text-zinc-950"
+                      : "text-zinc-400 hover:text-white"
+                    }`}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
 
+            <Link
+              href="/"
+              className="rounded-lg border border-zinc-800 bg-zinc-900 px-3.5 py-2 font-mono text-xs font-bold text-zinc-400 transition hover:border-zinc-600 hover:text-white"
+            >
+              Leave
+            </Link>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-6xl px-6 py-6">
         {notice && (
-          <div className="mt-4 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-xs text-amber-300">
+          <div className="mb-5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 font-mono text-xs text-amber-300">
             {notice}
           </div>
         )}
 
-        <div className="mt-6 grid gap-6 lg:grid-cols-3">
-          <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-5">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-              Starting Grid ({room.players.length} / 8 Friends)
-            </h2>
+        <div className="grid gap-6 lg:grid-cols-12">
+          {/* LEFT: Starting Grid + Livery Picker */}
+          <section className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#11141c]/90 p-5 shadow-xl lg:col-span-4">
+            <div>
+              <div className="flex items-center justify-between">
+                <h2 className="font-mono text-xs font-bold uppercase tracking-wider text-zinc-400">
+                  Starting Grid ({totalGridCars} Cars)
+                </h2>
+                <span className="font-mono text-[11px] text-emerald-400">
+                  {readyCount}/{room.players.length} Ready
+                </span>
+              </div>
 
-            <div className="mt-3 space-y-2">
-              {room.players.map((p, idx) => (
-                <div
-                  key={p.id}
-                  className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 font-mono text-xs"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-zinc-500">P{idx + 1}</span>
+              <div className="mt-3 space-y-2">
+                {room.players.map((p, idx) => (
+                  <div
+                    key={p.id}
+                    className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 font-mono text-xs ${p.id === playerId
+                        ? "border-sky-500/40 bg-sky-500/10"
+                        : "border-zinc-800 bg-zinc-950"
+                      }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-5 text-zinc-500">P{idx + 1}</span>
+                      <span
+                        className="h-3.5 w-3.5 rounded-full border border-white/40"
+                        style={{ backgroundColor: p.color }}
+                      />
+                      <span className="font-bold text-white">
+                        {p.displayName}
+                        {p.id === room.hostId && (
+                          <span className="ml-1.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] text-amber-300">
+                            HOST
+                          </span>
+                        )}
+                      </span>
+                    </div>
                     <span
-                      className="h-3.5 w-3.5 rounded-full border border-white/30"
-                      style={{ backgroundColor: p.color }}
-                    />
-                    <span className="font-bold text-white">
-                      {p.displayName}
-                      {p.id === room.hostId && (
-                        <span className="ml-1.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] text-amber-300">
-                          HOST
-                        </span>
-                      )}
+                      className={`text-[10px] font-bold ${!p.connected
+                          ? "text-red-400"
+                          : p.ready || p.id === room.hostId
+                            ? "text-emerald-400"
+                            : "text-zinc-500"
+                        }`}
+                    >
+                      {!p.connected
+                        ? "RECONNECTING"
+                        : p.ready || p.id === room.hostId
+                          ? "READY"
+                          : "WAITING"}
                     </span>
                   </div>
-                  <span
-                    className={`text-[10px] font-bold ${
-                      !p.connected
-                        ? "text-red-400"
-                        : p.ready
-                          ? "text-emerald-400"
-                          : "text-zinc-500"
-                    }`}
-                  >
-                    {!p.connected ? "DROPPED" : p.ready ? "READY" : "WAITING"}
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            <div className="mt-5 border-t border-zinc-800 pt-4">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                Your Car Livery Color
-              </div>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {TEAM_COLORS.map((c) => (
-                  <button
-                    key={c}
-                    onClick={() => handlePickColor(c)}
-                    className={`h-7 w-7 rounded-full border-2 transition ${
-                      me?.color === c
-                        ? "scale-110 border-white"
-                        : "border-transparent opacity-75 hover:opacity-100"
-                    }`}
-                    style={{ backgroundColor: c }}
-                  />
                 ))}
+
+                {room.effectiveAiCount > 0 && (
+                  <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-950/50 px-3.5 py-2.5 font-mono text-[11px] text-zinc-400">
+                    + <strong className="text-emerald-400">{room.effectiveAiCount} AI Rivals</strong>{" "}
+                    will backfill the remaining grid slots ({room.settings.aiDifficulty} pace)
+                  </div>
+                )}
+              </div>
+
+              {/* Car Livery Swatches */}
+              <div className="mt-5 border-t border-white/10 pt-4">
+                <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                  Pick Your Car Color
+                </div>
+                <div className="mt-2.5 grid grid-cols-4 gap-2">
+                  {TEAM_COLORS.map((c) => {
+                    const active = me?.color === c.hex;
+                    return (
+                      <button
+                        key={c.hex}
+                        type="button"
+                        onClick={() => handlePickColor(c.hex)}
+                        className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 font-mono text-[10px] transition ${active
+                            ? "border-white bg-zinc-800 font-bold text-white"
+                            : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-600"
+                          }`}
+                      >
+                        <span
+                          className="h-3 w-3 shrink-0 rounded-full"
+                          style={{ backgroundColor: c.hex }}
+                        />
+                        <span className="truncate">{c.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
             {!isHost && (
               <button
+                type="button"
                 onClick={handleToggleReady}
-                className={`mt-5 w-full rounded-xl py-3 text-xs font-black tracking-wider ${
-                  me?.ready
+                className={`mt-5 w-full rounded-xl py-3.5 font-mono text-xs font-black uppercase tracking-wider transition ${me?.ready
                     ? "border border-emerald-500/50 bg-emerald-500/20 text-emerald-300"
                     : "bg-emerald-500 text-zinc-950 hover:bg-emerald-400"
-                }`}
+                  }`}
               >
-                {me?.ready ? "READY ✓ (CLICK TO UNREADY)" : "CLICK TO READY UP"}
+                {me?.ready ? "✓ READY — WAITING FOR HOST" : "CLICK TO READY UP"}
               </button>
             )}
           </section>
 
-          <section className="space-y-5 rounded-2xl border border-zinc-800 bg-zinc-900 p-5 lg:col-span-2">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-                Circuit &amp; FIA Race Rules
-              </h2>
-              {!isHost && (
-                <span className="text-[11px] text-zinc-500">Host controls race settings</span>
-              )}
-            </div>
-
-            <div className="grid gap-3 md:grid-cols-3">
-              {TRACK_LIST.map((t) => {
-                const selected = room.settings.trackId === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    disabled={!isHost}
-                    onClick={() => updateSettings({ trackId: t.id as CircuitId })}
-                    className={`rounded-xl border-2 p-3 text-left transition ${
-                      selected
-                        ? "border-red-500 bg-red-600/15"
-                        : "border-zinc-800 bg-zinc-950 hover:border-zinc-700"
-                    } disabled:cursor-default`}
-                  >
-                    <div className="text-[10px] font-bold uppercase text-zinc-400">
-                      {t.difficulty}
-                    </div>
-                    <div className="mt-0.5 text-sm font-black text-white">{t.name}</div>
-                    <div className="mt-1 text-[10px] text-zinc-500">{t.country}</div>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <div className="text-[11px] font-bold uppercase text-zinc-400">Race Laps</div>
-                <div className="mt-1.5 grid grid-cols-4 gap-1.5 font-mono">
-                  {[5, 10, 15, 20].map((laps) => (
-                    <button
-                      key={laps}
-                      disabled={!isHost}
-                      onClick={() => updateSettings({ totalLaps: laps })}
-                      className={`rounded-lg py-2 text-xs font-bold ${
-                        room.settings.totalLaps === laps
-                          ? "bg-red-600 text-white"
-                          : "bg-zinc-950 text-zinc-400"
-                      }`}
-                    >
-                      {laps}
-                    </button>
-                  ))}
-                </div>
+          {/* RIGHT: Circuit Cards + Simple Rules + Launch */}
+          <section className="flex flex-col justify-between space-y-5 rounded-2xl border border-white/10 bg-[#11141c]/90 p-5 shadow-xl lg:col-span-8">
+            <div className="space-y-5">
+              <div className="flex items-center justify-between">
+                <h2 className="font-mono text-xs font-bold uppercase tracking-wider text-zinc-400">
+                  Circuit &amp; Sprint Settings
+                </h2>
+                <span className="font-mono text-[11px] text-zinc-500">
+                  {isHost ? "You are the Host" : "Host configures the race"}
+                </span>
               </div>
 
-              <div>
-                <div className="text-[11px] font-bold uppercase text-zinc-400">
-                  Mandatory Pit Stops
-                </div>
-                <div className="mt-1.5 grid grid-cols-3 gap-1.5 font-mono">
-                  {[0, 1, 2].map((stops) => (
+              <div className="grid gap-3 md:grid-cols-3">
+                {TRACK_LIST.map((t) => {
+                  const selected = room.settings.trackId === t.id;
+                  return (
                     <button
-                      key={stops}
+                      key={t.id}
+                      type="button"
                       disabled={!isHost}
-                      onClick={() => updateSettings({ mandatoryPitStops: stops })}
-                      className={`rounded-lg py-2 text-xs font-bold ${
-                        room.settings.mandatoryPitStops === stops
-                          ? "bg-amber-500 text-zinc-950"
-                          : "bg-zinc-950 text-zinc-400"
-                      }`}
+                      onClick={() => updateSettings({ trackId: t.id as CircuitId })}
+                      className={`rounded-xl border-2 p-3 text-left transition ${selected
+                          ? "border-red-500 bg-red-600/15"
+                          : "border-zinc-800 bg-zinc-950/90 hover:border-zinc-700"
+                        } disabled:cursor-default`}
                     >
-                      {stops === 0 ? "OFF" : `${stops}x`}
+                      <div className="flex items-center justify-between font-mono text-[10px] font-bold uppercase">
+                        <span className="text-zinc-400">{t.shortLabel}</span>
+                        <span
+                          className={
+                            t.difficulty === "Extreme"
+                              ? "text-red-400"
+                              : t.difficulty === "Hard"
+                                ? "text-amber-400"
+                                : "text-emerald-400"
+                          }
+                        >
+                          {t.difficulty}
+                        </span>
+                      </div>
+                      <div className={`${displayFont.className} mt-0.5 text-lg font-bold text-white`}>
+                        {t.name}
+                      </div>
+                      <div className="mt-2 rounded-lg bg-zinc-900/70 px-2 py-1.5">
+                        <CircuitOutline
+                          trackId={t.id}
+                          accent={selected ? "#ef4444" : "#71717a"}
+                          animated={selected}
+                          className="h-16 w-full"
+                        />
+                      </div>
                     </button>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
 
-              <div>
-                <div className="text-[11px] font-bold uppercase text-zinc-400">
-                  AI Opponents Fill
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <div className="font-mono text-[11px] font-bold uppercase text-zinc-400">
+                    Race Laps
+                  </div>
+                  <div className="mt-1.5 grid grid-cols-4 gap-1.5 font-mono">
+                    {RACE_DEFAULTS.SPRINT_LAP_OPTIONS.map((laps) => (
+                      <button
+                        key={laps}
+                        type="button"
+                        disabled={!isHost}
+                        onClick={() => updateSettings({ totalLaps: laps })}
+                        className={`rounded-lg py-2 text-xs font-bold transition ${room.settings.totalLaps === laps
+                            ? "bg-red-600 text-white"
+                            : "bg-zinc-950 text-zinc-400 hover:bg-zinc-800"
+                          }`}
+                      >
+                        {laps}L
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="mt-1.5 grid grid-cols-4 gap-1.5 font-mono">
-                  {[0, 4, 6, 8].map((ai) => (
-                    <button
-                      key={ai}
-                      disabled={!isHost}
-                      onClick={() => updateSettings({ aiCount: ai })}
-                      className={`rounded-lg py-2 text-xs font-bold ${
-                        room.settings.aiCount === ai
-                          ? "bg-emerald-500 text-zinc-950"
-                          : "bg-zinc-950 text-zinc-400"
-                      }`}
-                    >
-                      {ai === 0 ? "PvP" : `+${ai} AI`}
-                    </button>
-                  ))}
-                </div>
-              </div>
 
-              <div>
-                <div className="text-[11px] font-bold uppercase text-zinc-400">AI Pace</div>
-                <div className="mt-1.5 grid grid-cols-3 gap-1.5 font-mono">
-                  {(["CLUB", "PRO", "ACE"] as AiDifficultyTier[]).map((d) => (
+                <div>
+                  <div className="font-mono text-[11px] font-bold uppercase text-zinc-400">
+                    Mandatory Pit Stops
+                  </div>
+                  <div className="mt-1.5 grid grid-cols-3 gap-1.5 font-mono">
+                    {[0, 1, 2].map((stops) => (
+                      <button
+                        key={stops}
+                        type="button"
+                        disabled={!isHost}
+                        onClick={() => updateSettings({ mandatoryPitStops: stops })}
+                        className={`rounded-lg py-2 text-xs font-bold transition ${room.settings.mandatoryPitStops === stops
+                            ? "bg-amber-400 text-zinc-950"
+                            : "bg-zinc-950 text-zinc-400 hover:bg-zinc-800"
+                          }`}
+                      >
+                        {stops === 0 ? "OFF" : `${stops}x`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between font-mono text-[11px] font-bold uppercase text-zinc-400">
+                    <span>AI Grid Backfill</span>
                     <button
-                      key={d}
+                      type="button"
                       disabled={!isHost}
-                      onClick={() => updateSettings({ aiDifficulty: d })}
-                      className={`rounded-lg py-2 text-xs font-bold ${
-                        room.settings.aiDifficulty === d
-                          ? "bg-sky-500 text-zinc-950"
-                          : "bg-zinc-950 text-zinc-400"
-                      }`}
+                      onClick={() => updateSettings({ autoBackfill: !room.settings.autoBackfill })}
+                      className={`rounded px-2 py-0.5 text-[10px] font-bold ${room.settings.autoBackfill
+                          ? "bg-emerald-500/20 text-emerald-300"
+                          : "bg-zinc-800 text-zinc-400"
+                        }`}
                     >
-                      {d}
+                      {room.settings.autoBackfill ? "AUTO-FILL TO 10" : "MANUAL"}
                     </button>
-                  ))}
+                  </div>
+                  <div className="mt-1.5 grid grid-cols-4 gap-1.5 font-mono">
+                    {[0, 4, 6, 8].map((ai) => (
+                      <button
+                        key={ai}
+                        type="button"
+                        disabled={!isHost || room.settings.autoBackfill}
+                        onClick={() => updateSettings({ aiCount: ai })}
+                        className={`rounded-lg py-2 text-xs font-bold disabled:opacity-40 ${!room.settings.autoBackfill && room.settings.aiCount === ai
+                            ? "bg-emerald-500 text-zinc-950"
+                            : "bg-zinc-950 text-zinc-400"
+                          }`}
+                      >
+                        {ai === 0 ? "PvP" : `+${ai} AI`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="font-mono text-[11px] font-bold uppercase text-zinc-400">
+                    AI Pace
+                  </div>
+                  <div className="mt-1.5 grid grid-cols-3 gap-1.5 font-mono">
+                    {(["CLUB", "PRO", "ACE"] as AiDifficultyTier[]).map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        disabled={!isHost}
+                        onClick={() => updateSettings({ aiDifficulty: d })}
+                        className={`rounded-lg py-2 text-xs font-bold ${room.settings.aiDifficulty === d
+                            ? "bg-sky-500 text-zinc-950"
+                            : "bg-zinc-950 text-zinc-400"
+                          }`}
+                      >
+                        {d}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
 
             {isHost ? (
               <button
+                type="button"
                 onClick={handleStartRace}
-                className="w-full rounded-xl bg-red-600 py-4 text-sm font-black tracking-wider text-white hover:bg-red-500"
+                className="w-full rounded-xl bg-red-600 py-4 font-mono text-sm font-black uppercase tracking-widest text-white shadow-lg shadow-red-600/30 transition hover:bg-red-500"
               >
-                LAUNCH GRAND PRIX ({room.players.length + room.settings.aiCount} CARS ON GRID) →
+                LAUNCH GRAND PRIX ({totalGridCars} CARS ON GRID) →
               </button>
             ) : (
-              <div className="rounded-xl border border-zinc-800 bg-zinc-950 py-3.5 text-center font-mono text-xs text-zinc-400">
-                Waiting for host to launch the Grand Prix...
+              <div className="rounded-xl border border-white/10 bg-zinc-950 py-4 text-center font-mono text-xs text-zinc-300">
+                Waiting for host to start the {room.settings.totalLaps}-lap race...
               </div>
             )}
           </section>
         </div>
-      </div>
-    </main>
+      </main>
+    </div>
   );
 }

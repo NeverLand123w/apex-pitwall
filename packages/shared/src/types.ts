@@ -1,8 +1,4 @@
-// ============================================================
-// APEX PITWALL GP — Complete Shared Data Contracts
-// ============================================================
-
-export type PlayerRole = "DRIVER" | "ENGINEER";
+// packages/shared/src/types.ts
 
 export type EngineMode = "LEAN" | "RACE" | "PUSH";
 
@@ -14,11 +10,22 @@ export type SurfaceType = "TRACK" | "KERB" | "GRASS" | "PIT_LANE";
 
 export type FourCornerTuple = [number, number, number, number];
 
+export type GraphicsPreset = "LOW" | "MEDIUM" | "HIGH";
+
+export interface DrivingAssists {
+  steeringAssist: boolean;
+  tractionControl: boolean;
+}
+
 export interface DriverInput {
   throttle: boolean;
   brake: boolean;
   steerLeft: boolean;
   steerRight: boolean;
+  /** Optional analog inputs (-1..1 for steer, 0..1 for pedals) from Gamepad API */
+  analogSteer?: number;
+  analogThrottle?: number;
+  analogBrake?: number;
   ersBoost: boolean;
   pitRequest: boolean;
 }
@@ -49,56 +56,8 @@ export interface TelemetrySnapshot {
   weatherForecast?: number[];
 }
 
-export type EngineerCommand =
-  | { type: "SET_ENGINE_MODE"; mode: EngineMode }
-  | { type: "SET_BRAKE_BIAS"; bias: BrakeBias }
-  | { type: "PRE_SELECT_COMPOUND"; compound: TyreCompound }
-  | { type: "PIT_WHEEL_HIT"; wheelIndex: 0 | 1 | 2 | 3; hit: boolean }
-  | { type: "VISOR_TEAR_OFF" }
-  | { type: "PIT_GREEN_LIGHT" };
-
-export type PitStopPhase =
-  | "NONE"
-  | "REQUESTED"
-  | "ENTERING"
-  | "SERVICING"
-  | "READY_TO_RELEASE";
-
-export interface PitStopState {
-  phase: PitStopPhase;
-  selectedCompound: TyreCompound | null;
-  compoundLockedBeforeStop: boolean;
-  wheelsDone: [boolean, boolean, boolean, boolean];
-  visorCleared: boolean;
-  penaltySeconds: number;
-  startedAt: number | null;
-  minReleaseAt: number | null;
-}
-
-export interface PitReleasedPayload {
-  compound: TyreCompound;
-  stopTimeSec: number;
-  visorCleared: boolean;
-}
-
-export interface RoomPlayer {
-  id: string;
-  displayName: string;
-  role: PlayerRole;
-  connected: boolean;
-  disconnectedAt: number | null;
-}
-
-export interface RoomState {
-  code: string;
-  status: "LOBBY" | "RACING" | "FINISHED";
-  totalLaps: number;
-  players: RoomPlayer[];
-  pitStop: PitStopState;
-}
-
 // ============================================================
-// Track Data Format
+// Track Data Format (Original, IP-Safe Circuit IDs)
 // ============================================================
 
 export interface Vec2 {
@@ -129,7 +88,7 @@ export interface TrackData {
 // Head-to-Head Multiplayer Racing Contracts (Up to 8 Friends)
 // ============================================================
 
-export type CircuitId = "apex-gp" | "monza-temple" | "harbor-street";
+export type CircuitId = "apex-gp" | "veloce-ring" | "azure-harbor";
 export type AiDifficultyTier = "CLUB" | "PRO" | "ACE";
 
 export interface RaceLobbySettings {
@@ -137,6 +96,7 @@ export interface RaceLobbySettings {
   totalLaps: number;
   mandatoryPitStops: number;
   aiCount: number;
+  autoBackfill: boolean;
   aiDifficulty: AiDifficultyTier;
 }
 
@@ -156,9 +116,10 @@ export interface RaceRoomState {
   status: "LOBBY" | "RACING";
   settings: RaceLobbySettings;
   players: RacerLobbyPlayer[];
+  effectiveAiCount: number;
   raceSeed: number | null;
   lightsOutAt: number | null;
-  serverTime?: number;
+  serverTime: number;
 }
 
 export interface CarNetSnapshot {
@@ -180,4 +141,16 @@ export interface RemoteCarBroadcast extends CarNetSnapshot {
   playerId: string;
   displayName: string;
   color: string;
+}
+
+export interface LapCompleteReport {
+  lap: number;
+  lapTimeMs: number;
+  sectorTimesMs: [number, number, number];
+  invalidated: boolean;
+}
+
+export interface PitCompleteReport {
+  stopDurationMs: number;
+  compound: TyreCompound | "KEEP";
 }

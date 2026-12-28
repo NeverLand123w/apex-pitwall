@@ -1,13 +1,19 @@
+// apps/server/src/index.ts
 import http from "node:http";
 import express from "express";
 import cors from "cors";
 import { Server } from "socket.io";
-import type { ClientToServerEvents, ServerToClientEvents } from "@apex/shared";
+import { NETWORK, type ClientToServerEvents, type ServerToClientEvents } from "@apex/shared";
 import { RoomManager } from "./roomManager";
+import { DailyLeaderboardStore, dailySubmitSchema } from "./dailyLeaderboard";
 import {
+  aiUpdateSchema,
+  carHitSchema,
   carSnapshotSchema,
   createRoomSchema,
   joinRoomSchema,
+  lapCompleteSchema,
+  pitCompleteSchema,
   roomActionSchema,
   setColorSchema,
   setReadySchema,
@@ -23,9 +29,10 @@ const ALLOWED_ORIGINS = (process.env.WEB_ORIGIN ?? "http://localhost:3000,http:/
 
 const app = express();
 app.use(cors({ origin: ALLOWED_ORIGINS, credentials: true }));
-app.use(express.json());
+app.use(express.json({ limit: "256kb" }));
 
 const roomManager = new RoomManager();
+const dailyStore = new DailyLeaderboardStore();
 const rateLimiter = new SocketRateLimiter();
 
 app.get("/health", (_req, res) => {
@@ -33,8 +40,30 @@ app.get("/health", (_req, res) => {
     status: "ok",
     service: "apex-pitwall-multiplayer",
     activeRooms: roomManager.getRoomCount(),
+    activePlayers: roomManager.getActivePlayerCount(),
     uptimeSec: Math.round(process.uptime()),
+    memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
   });
+});
+
+app.get("/api/daily", (_req, res) => {
+  res.json(dailyStore.getBoard(25));
+});
+
+app.post("/api/daily/submit", (req, res) => {
+  const ip = req.ip || req.socket.remoteAddress || "unknown";
+  if (!rateLimiter.allow(`http:${ip}:daily`, 10, 60_000)) {
+    return res.status(429).json({ ok: false, error: "Too many submissions, slow down." });
+  }
+  const parsed = dailySubmitSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: "Invalid lap payload" });
+  }
+  const result = dailyStore.submit(parsed.data);
+  if (!result.ok) {
+    return res.status(400).json(result);
+  }
+  return res.json(result);
 });
 
 const httpServer = http.createServer(app);
@@ -46,27 +75,42 @@ const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
 });
 
 io.on("connection", (socket) => {
+  const clientIp = socket.handshake.address || socket.id;
   console.log(`[socket] connected: ${socket.id}`);
 
   socket.on("room:create", (raw, cb) => {
+    if (!rateLimiter.allow(`ip:${clientIp}:create`, 6, 60_000)) {
+      return cb({ ok: false, error: "Too many rooms created. Please wait a minute." });
+    }
     const parsed = createRoomSchema.safeParse(raw);
     if (!parsed.success) return cb({ ok: false, error: "Invalid display name" });
-    const room = roomManager.createRoom(parsed.data.displayName, parsed.data.playerId, socket.id);
-    socket.join(room.code);
-    io.to(room.code).emit("room:state", room);
-    cb({ ok: true, room });
-  });
 
-  socket.on("room:join", (raw, cb) => {
-    const parsed = joinRoomSchema.safeParse(raw);
-    if (!parsed.success) return cb({ ok: false, error: "Invalid room code or name" });
-    const res = roomManager.joinRoom(
-      parsed.data.code,
+    const { room, reconnectToken } = roomManager.createRoom(
       parsed.data.displayName,
       parsed.data.playerId,
       socket.id
     );
+    socket.join(room.code);
+    io.to(room.code).emit("room:state", room);
+    cb({ ok: true, room, reconnectToken, restoreState: null });
+  });
+
+  socket.on("room:join", (raw, cb) => {
+    if (!rateLimiter.allow(`ip:${clientIp}:join`, 20, 60_000)) {
+      return cb({ ok: false, error: "Too many join attempts. Please wait." });
+    }
+    const parsed = joinRoomSchema.safeParse(raw);
+    if (!parsed.success) return cb({ ok: false, error: "Invalid room code or name" });
+
+    const res = roomManager.joinRoom(
+      parsed.data.code,
+      parsed.data.displayName,
+      parsed.data.playerId,
+      socket.id,
+      parsed.data.reconnectToken
+    );
     if (!res.ok) return cb(res);
+
     socket.join(res.room.code);
     io.to(res.room.code).emit("room:state", res.room);
     if (res.reconnected) {
@@ -75,14 +119,23 @@ io.on("connection", (socket) => {
         message: `${parsed.data.displayName} reconnected!`,
       });
     }
-    res.room.serverTime = Date.now();
-    cb({ ok: true, room: res.room });
+    cb({
+      ok: true,
+      room: res.room,
+      reconnectToken: res.reconnectToken,
+      restoreState: res.restoreState,
+    });
   });
 
   socket.on("room:updateSettings", (raw, cb) => {
+    if (!rateLimiter.allow(`${socket.id}:lobby`, 25, 10_000)) {
+      return cb?.({ ok: false, error: "Slow down" });
+    }
     const parsed = updateSettingsSchema.safeParse(raw);
     if (!parsed.success) return cb?.({ ok: false, error: "Invalid race settings" });
+
     const res = roomManager.updateSettings(
+      socket.id,
       parsed.data.code,
       parsed.data.playerId,
       parsed.data.settings
@@ -93,35 +146,49 @@ io.on("connection", (socket) => {
   });
 
   socket.on("room:setColor", (raw, cb) => {
+    if (!rateLimiter.allow(`${socket.id}:lobby`, 25, 10_000)) {
+      return cb?.({ ok: false, error: "Slow down" });
+    }
     const parsed = setColorSchema.safeParse(raw);
     if (!parsed.success) return cb?.({ ok: false, error: "Invalid color" });
-    const room = roomManager.setPlayerColor(
+
+    const res = roomManager.setPlayerColor(
+      socket.id,
       parsed.data.code,
       parsed.data.playerId,
       parsed.data.color
     );
-    if (!room) return cb?.({ ok: false, error: "Room not found" });
-    io.to(room.code).emit("room:state", room);
+    if (!res.ok) return cb?.(res);
+    io.to(res.room.code).emit("room:state", res.room);
     cb?.({ ok: true });
   });
 
   socket.on("room:setReady", (raw, cb) => {
+    if (!rateLimiter.allow(`${socket.id}:lobby`, 25, 10_000)) {
+      return cb?.({ ok: false, error: "Slow down" });
+    }
     const parsed = setReadySchema.safeParse(raw);
     if (!parsed.success) return cb?.({ ok: false, error: "Invalid payload" });
-    const room = roomManager.setPlayerReady(
+
+    const res = roomManager.setPlayerReady(
+      socket.id,
       parsed.data.code,
       parsed.data.playerId,
       parsed.data.ready
     );
-    if (!room) return cb?.({ ok: false, error: "Room not found" });
-    io.to(room.code).emit("room:state", room);
+    if (!res.ok) return cb?.(res);
+    io.to(res.room.code).emit("room:state", res.room);
     cb?.({ ok: true });
   });
 
   socket.on("room:start", (raw, cb) => {
+    if (!rateLimiter.allow(`${socket.id}:start`, 4, 10_000)) {
+      return cb({ ok: false, error: "Please wait before restarting" });
+    }
     const parsed = roomActionSchema.safeParse(raw);
     if (!parsed.success) return cb({ ok: false, error: "Invalid payload" });
-    const res = roomManager.startRace(parsed.data.code, parsed.data.playerId);
+
+    const res = roomManager.startRace(socket.id, parsed.data.code, parsed.data.playerId);
     if (!res.ok) return cb(res);
     io.to(res.room.code).emit("room:state", res.room);
     cb({ ok: true });
@@ -130,13 +197,13 @@ io.on("connection", (socket) => {
   socket.on("room:returnLobby", (raw, cb) => {
     const parsed = roomActionSchema.safeParse(raw);
     if (!parsed.success) return cb?.({ ok: false, error: "Invalid payload" });
-    const res = roomManager.returnToLobby(parsed.data.code, parsed.data.playerId);
+
+    const res = roomManager.returnToLobby(socket.id, parsed.data.code, parsed.data.playerId);
     if (!res.ok) return cb?.(res);
     io.to(res.room.code).emit("room:state", res.room);
     cb?.({ ok: true });
   });
 
-  // 20 Hz Head-to-Head Human Racer Broadcast
   socket.on("race:update", (rawSnap) => {
     if (!rateLimiter.allow(`${socket.id}:race`, 30, 1000)) return;
     const ctx = roomManager.getSocketContext(socket.id);
@@ -146,7 +213,8 @@ io.on("connection", (socket) => {
     if (!parsed.success) return;
 
     const prev = ctx.internal.lastSnapshotByPlayer.get(ctx.player.id);
-    const checked = validateCarSnapshot(prev, parsed.data);
+    const verifiedPits = roomManager.getVerifiedPitStops(ctx.code, ctx.player.id);
+    const checked = validateCarSnapshot(prev, parsed.data, verifiedPits);
     if (!checked.valid) return;
 
     ctx.internal.lastSnapshotByPlayer.set(ctx.player.id, {
@@ -162,36 +230,56 @@ io.on("connection", (socket) => {
     });
   });
 
-  // 20 Hz Host-Authoritative AI + Safety Car Broadcast -> All Friends
-  socket.on("race:aiUpdate", (aiCars) => {
+  socket.on("race:aiUpdate", (rawAiCars) => {
     if (!rateLimiter.allow(`${socket.id}:ai`, 30, 1000)) return;
     const ctx = roomManager.getSocketContext(socket.id);
     if (!ctx || ctx.internal.state.status !== "RACING") return;
     if (ctx.internal.state.hostId !== ctx.player.id) return;
-    if (!Array.isArray(aiCars) || aiCars.length > 15) return;
 
-    socket.to(ctx.code).emit("race:aiState", aiCars);
+    const parsed = aiUpdateSchema.safeParse(rawAiCars);
+    if (!parsed.success) return;
+
+    socket.to(ctx.code).emit("race:aiState", parsed.data);
   });
 
-  // Two-Way Multiplayer Car-to-Car Collision Impulse (server-clamped)
   socket.on("race:hit", (rawHit) => {
-    if (!rateLimiter.allow(`${socket.id}:hit`, 10, 1000)) return;
+    if (!rateLimiter.allow(`${socket.id}:hit`, 8, 1000)) return;
     const ctx = roomManager.getSocketContext(socket.id);
     if (!ctx || ctx.internal.state.status !== "RACING") return;
-    if (!rawHit || typeof rawHit.targetPlayerId !== "string") return;
 
-    const targetSocketId = roomManager.getPlayerSocketId(ctx.code, rawHit.targetPlayerId);
-    if (!targetSocketId) return;
+    const parsed = carHitSchema.safeParse(rawHit);
+    if (!parsed.success) return;
 
-    const clamp = (v: number, lim: number) => Math.max(-lim, Math.min(lim, Number(v) || 0));
+    const targetSocketId = roomManager.getPlayerSocketId(ctx.code, parsed.data.targetPlayerId);
+    if (!targetSocketId || targetSocketId === socket.id) return;
+
+    const clamp = (v: number, lim: number) => Math.max(-lim, Math.min(lim, v));
     io.to(targetSocketId).emit("race:gotHit", {
-      targetPlayerId: rawHit.targetPlayerId,
+      targetPlayerId: parsed.data.targetPlayerId,
       attackerName: ctx.player.displayName,
-      pushVx: clamp(rawHit.pushVx, 340),
-      pushVy: clamp(rawHit.pushVy, 340),
-      spinKick: clamp(rawHit.spinKick, 7.5),
-      impactSpeed: Math.max(0, Math.min(350, Number(rawHit.impactSpeed) || 0)),
+      pushVx: clamp(parsed.data.pushVx, 340),
+      pushVy: clamp(parsed.data.pushVy, 340),
+      spinKick: clamp(parsed.data.spinKick, 7.5),
+      impactSpeed: Math.max(0, Math.min(350, parsed.data.impactSpeed)),
     });
+  });
+
+  socket.on("race:lapComplete", (rawReport, cb) => {
+    if (!rateLimiter.allow(`${socket.id}:lap`, 3, 10_000)) {
+      return cb?.({ ok: false, error: "Rate limited" });
+    }
+    const parsed = lapCompleteSchema.safeParse(rawReport);
+    if (!parsed.success) return cb?.({ ok: false, error: "Invalid lap report" });
+    cb?.(roomManager.recordLapComplete(socket.id, parsed.data));
+  });
+
+  socket.on("race:pitComplete", (rawReport, cb) => {
+    if (!rateLimiter.allow(`${socket.id}:pit`, 2, 10_000)) {
+      return cb?.({ ok: false, error: "Rate limited" });
+    }
+    const parsed = pitCompleteSchema.safeParse(rawReport);
+    if (!parsed.success) return cb?.({ ok: false, error: "Invalid pit report" });
+    cb?.(roomManager.recordPitComplete(socket.id, parsed.data));
   });
 
   socket.on("disconnect", () => {
@@ -206,10 +294,11 @@ io.on("connection", (socket) => {
       }
     });
     if (dropped) {
+      const holdSec = Math.round(NETWORK.RECONNECT_WINDOW_MS / 1000);
       io.to(dropped.code).emit("room:state", dropped.room);
       io.to(dropped.code).emit("room:notice", {
         level: "warn",
-        message: `${dropped.playerName} disconnected — holding seat for 30s...`,
+        message: `${dropped.playerName} disconnected — holding seat for ${holdSec}s...`,
       });
     }
   });

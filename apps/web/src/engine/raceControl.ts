@@ -1,15 +1,22 @@
-import type { Checkpoint, TyreCompound, Vec2 } from "@apex/shared";
+// apps/web/src/engine/raceControl.ts
+import type { CarNetSnapshot, Checkpoint, TyreCompound, Vec2 } from "@apex/shared";
 
 export type SectorColor = "NONE" | "YELLOW" | "GREEN" | "PURPLE";
-export type FiaActiveFlag = "GREEN" | "YELLOW" | "BLACK_WHITE" | "BLUE" | "SC" | "BLACK_DSQ";
 
-export interface FiaStewardPenalty {
-  article: string;
+export interface StewardPenalty {
+  ruleCode: string;
   reason: string;
   seconds: number;
 }
 
-export interface FiaRaceState {
+export interface CompletedLapSummary {
+  lap: number;
+  lapTimeMs: number;
+  sectorTimesMs: [number, number, number];
+  invalidated: boolean;
+}
+
+export interface RaceControlState {
   startPhase: "LIGHTS" | "GO";
   redLightsLit: number;
   lightsOutFlash: boolean;
@@ -31,13 +38,12 @@ export interface FiaRaceState {
   mandatoryPitStops: number;
   pitStopsDone: number;
   compoundsUsed: TyreCompound[];
-  fiaPitCompliant: boolean;
+  pitRuleCompliant: boolean;
 
   trackLimitStrikes: number;
-  blackAndWhiteFlagShown: boolean;
-  disqualifiedDSQ: boolean;
-  stewardPenalties: FiaStewardPenalty[];
-  fiaPenaltySec: number;
+  warningFlagShown: boolean;
+  stewardPenalties: StewardPenalty[];
+  penaltySec: number;
 
   finished: boolean;
 }
@@ -57,7 +63,7 @@ function expandGate(cp: Checkpoint, scale = 1.45): { a: Vec2; b: Vec2 } {
   };
 }
 
-export class FiaRaceController {
+export class RaceControlController {
   private readonly checkpoints: Checkpoint[];
   private readonly expandedGates: { a: Vec2; b: Vec2 }[];
   private readonly sectorCheckpoints: [number, number, number];
@@ -68,7 +74,7 @@ export class FiaRaceController {
   private sectorStartMs = 0;
   private bestSectorsMs: [number | null, number | null, number | null] = [null, null, null];
 
-  private state: FiaRaceState;
+  private state: RaceControlState;
 
   constructor(
     checkpoints: Checkpoint[],
@@ -89,7 +95,7 @@ export class FiaRaceController {
     totalLaps: number,
     mandatoryPitStops: number,
     startingCompound: TyreCompound
-  ): FiaRaceState {
+  ): RaceControlState {
     this.startElapsedSec = 0;
     this.lightsOutDelaySec = 4.1 + Math.random() * 0.85;
     this.sectorStartMs = 0;
@@ -114,14 +120,27 @@ export class FiaRaceController {
       mandatoryPitStops,
       pitStopsDone: 0,
       compoundsUsed: [startingCompound],
-      fiaPitCompliant: mandatoryPitStops === 0,
+      pitRuleCompliant: mandatoryPitStops === 0,
       trackLimitStrikes: 0,
-      blackAndWhiteFlagShown: false,
-      disqualifiedDSQ: false,
+      warningFlagShown: false,
       stewardPenalties: [],
-      fiaPenaltySec: 0,
+      penaltySec: 0,
       finished: false,
     };
+  }
+
+  restoreFromSnapshot(snap: CarNetSnapshot): void {
+    this.state.startPhase = "GO";
+    this.state.redLightsLit = 0;
+    this.state.lightsOutFlash = false;
+    this.state.hasCrossedStartLine = true;
+    this.state.lap = Math.max(1, snap.lap);
+    this.state.pitStopsDone = snap.pitStopsDone;
+    this.state.pitRuleCompliant =
+      this.state.mandatoryPitStops === 0 || snap.pitStopsDone >= this.state.mandatoryPitStops;
+    this.state.totalRaceMs = snap.totalRaceMs;
+    this.state.finished = snap.finished;
+    this.state.nextCheckpoint = 1;
   }
 
   reset(
@@ -132,7 +151,7 @@ export class FiaRaceController {
     this.state = this.makeInitialState(totalLaps, mandatoryPitStops, startingCompound);
   }
 
-  /** FIA Art. 30.5: 2 dry compounds required unless WET tyres were used in rain */
+  /** Pit rule: 2 compounds required for mandatory stops unless WET tyres were fitted */
   recordPitStop(newCompound: TyreCompound): void {
     this.state.pitStopsDone += 1;
     if (!this.state.compoundsUsed.includes(newCompound)) {
@@ -142,17 +161,17 @@ export class FiaRaceController {
     const metCount = this.state.pitStopsDone >= this.state.mandatoryPitStops;
     const metTwoCompounds =
       this.state.mandatoryPitStops === 0 || usedWet || this.state.compoundsUsed.length >= 2;
-    this.state.fiaPitCompliant = metCount && metTwoCompounds;
+    this.state.pitRuleCompliant = metCount && metTwoCompounds;
   }
 
   invalidateCurrentLap(): void {
     this.state.currentLapInvalidated = true;
   }
 
-  /** FIA Art. 33.3 Track Limits: 3 = B&W Flag, 4 = +5s, 5+ = +10s */
+  /** Track Limits: Strike 3 = Warning Flag, Strike 4 = +5s, Strike 5+ = +10s */
   recordTrackLimitStrike(): {
     strikes: number;
-    blackWhiteFlag: boolean;
+    warningFlag: boolean;
     penaltySec: number;
   } {
     this.state.trackLimitStrikes += 1;
@@ -160,29 +179,33 @@ export class FiaRaceController {
 
     const s = this.state.trackLimitStrikes;
     if (s === 3) {
-      this.state.blackAndWhiteFlagShown = true;
-      return { strikes: s, blackWhiteFlag: true, penaltySec: 0 };
+      this.state.warningFlagShown = true;
+      return { strikes: s, warningFlag: true, penaltySec: 0 };
     }
     if (s === 4) {
-      this.addStewardPenalty("Art. 33.3", "TRACK LIMITS (4th VIOLATION)", 5);
-      return { strikes: s, blackWhiteFlag: false, penaltySec: 5 };
+      this.addStewardPenalty("RC-33", "TRACK LIMITS (4th VIOLATION)", 5);
+      return { strikes: s, warningFlag: false, penaltySec: 5 };
     }
     if (s >= 5) {
-      this.addStewardPenalty("Art. 33.3", `TRACK LIMITS (${s}th VIOLATION)`, 10);
-      return { strikes: s, blackWhiteFlag: false, penaltySec: 10 };
+      this.addStewardPenalty("RC-33", `TRACK LIMITS (${s}th VIOLATION)`, 10);
+      return { strikes: s, warningFlag: false, penaltySec: 10 };
     }
-    return { strikes: s, blackWhiteFlag: false, penaltySec: 0 };
+    return { strikes: s, warningFlag: false, penaltySec: 0 };
   }
 
-  /** Penalties stack cleanly onto classified time (no DSQ so everyone finishes!) */
-  addStewardPenalty(article: string, reason: string, seconds: number): void {
-    this.state.stewardPenalties.push({ article, reason, seconds });
-    this.state.fiaPenaltySec += seconds;
+  addStewardPenalty(ruleCode: string, reason: string, seconds: number): void {
+    this.state.stewardPenalties.push({ ruleCode, reason, seconds });
+    this.state.penaltySec += seconds;
     this.state.totalRaceMs += seconds * 1000;
   }
 
-  update(prevPos: Vec2, nextPos: Vec2, dt: number, inPitLane = false): boolean {
-    if (this.state.finished) return false;
+  update(
+    prevPos: Vec2,
+    nextPos: Vec2,
+    dt: number,
+    inPitLane = false
+  ): CompletedLapSummary | null {
+    if (this.state.finished) return null;
 
     if (this.state.startPhase === "LIGHTS") {
       if (this.syncedLightsOutAt !== null) {
@@ -195,7 +218,7 @@ export class FiaRaceController {
           const elapsed = Math.max(0, 4.6 - remainSec);
           this.state.redLightsLit = Math.min(5, Math.floor(elapsed / 0.72));
         }
-        return false;
+        return null;
       }
 
       this.startElapsedSec += dt;
@@ -205,7 +228,7 @@ export class FiaRaceController {
         this.state.redLightsLit = 0;
         this.state.lightsOutFlash = true;
       }
-      return false;
+      return null;
     }
 
     if (this.state.lightsOutFlash && this.state.totalRaceMs > 1800) {
@@ -216,8 +239,6 @@ export class FiaRaceController {
     this.state.currentLapMs += dtMs;
     this.state.totalRaceMs += dtMs;
 
-    // If the car already completed S1 & S2 and peeled off into the pit lane,
-    // unlock checkpoint 0 so crossing Start/Finish inside the pit lane counts the lap!
     if (
       inPitLane &&
       this.state.hasCrossedStartLine &&
@@ -229,14 +250,14 @@ export class FiaRaceController {
     const expectedIdx = this.state.nextCheckpoint;
     const gate = this.expandedGates[expectedIdx];
     if (!segmentsIntersect(prevPos, nextPos, gate.a, gate.b)) {
-      return false;
+      return null;
     }
 
     if (expectedIdx === 0 && !this.state.hasCrossedStartLine) {
       this.state.hasCrossedStartLine = true;
       this.state.nextCheckpoint = 1;
       this.sectorStartMs = this.state.currentLapMs;
-      return false;
+      return null;
     }
 
     if (expectedIdx === this.sectorCheckpoints[0]) {
@@ -248,22 +269,37 @@ export class FiaRaceController {
     } else if (expectedIdx === 0) {
       this.recordSector(2);
       const completedTime = this.state.currentLapMs;
+      const completedLapNum = this.state.lap;
+      const invalidated = this.state.currentLapInvalidated;
+      const sectors: [number, number, number] = [
+        this.state.sectorTimesMs[0] ?? completedTime / 3,
+        this.state.sectorTimesMs[1] ?? completedTime / 3,
+        this.state.sectorTimesMs[2] ?? completedTime / 3,
+      ];
+
       this.state.lapTimesMs.push(completedTime);
       this.state.lastLapMs = completedTime;
 
       if (
-        !this.state.currentLapInvalidated &&
+        !invalidated &&
         (this.state.bestLapMs === null || completedTime < this.state.bestLapMs)
       ) {
         this.state.bestLapMs = completedTime;
       }
 
+      const summary: CompletedLapSummary = {
+        lap: completedLapNum,
+        lapTimeMs: completedTime,
+        sectorTimesMs: sectors,
+        invalidated,
+      };
+
       if (this.state.lap >= this.state.totalLaps) {
         this.state.finished = true;
-        if (!this.state.fiaPitCompliant) {
-          this.addStewardPenalty("Art. 30.5", "MANDATORY PIT / 2ND COMPOUND MISSED", 20);
+        if (!this.state.pitRuleCompliant) {
+          this.addStewardPenalty("RC-30", "MANDATORY PIT / 2ND COMPOUND MISSED", 20);
         }
-        return true;
+        return summary;
       }
 
       this.state.lap += 1;
@@ -272,11 +308,11 @@ export class FiaRaceController {
       this.sectorStartMs = 0;
       this.state.currentSector = 1;
       this.state.nextCheckpoint = 1;
-      return true;
+      return summary;
     }
 
     this.state.nextCheckpoint = (expectedIdx + 1) % this.checkpoints.length;
-    return false;
+    return null;
   }
 
   private recordSector(sectorIdx: 0 | 1 | 2): void {
@@ -297,7 +333,7 @@ export class FiaRaceController {
     }
   }
 
-  getState(): FiaRaceState {
+  getState(): RaceControlState {
     return {
       ...this.state,
       sectorTimesMs: [...this.state.sectorTimesMs],

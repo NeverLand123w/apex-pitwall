@@ -1,9 +1,11 @@
-import type { Checkpoint, TrackData, Vec2 } from "@apex/shared";
+// apps/web/src/engine/tracks/circuits.ts
+import { RACE_DEFAULTS, type Checkpoint, type CircuitId, type TrackData, type Vec2 } from "@apex/shared";
 
-export type TrackId = "apex-gp" | "monza-temple" | "harbor-street";
+export type TrackId = CircuitId;
 
 export interface ExtendedTrackData extends TrackData {
   id: TrackId;
+  shortLabel: string;
   country: string;
   difficulty: "Medium" | "Hard" | "Extreme";
   description: string;
@@ -48,13 +50,14 @@ function makeStartGrid(startY: number, laneSpread = 34, count = 12) {
 const RAW_TRACKS: Record<TrackId, Omit<ExtendedTrackData, "checkpoints">> = {
   "apex-gp": {
     id: "apex-gp",
-    name: "Silverstone Apex GP",
-    country: "UK • Technical High-Speed (~68s Lap)",
+    shortLabel: "APEX DOWNS",
+    name: "Apex Downs International",
+    country: "High-Speed Flowing GP (~60s Lap)",
     difficulty: "Medium",
     description:
-      "Massive GP circuit with Maggotts/Becketts S-bends, double-apex Brooklands, long Hangar straight & tight Club chicane.",
+      "Sweeping high-downforce esses, double-apex mid-sector hairpins, long slipstream back straight, and a tight final chicane.",
     skyColor: "#8fb8d8",
-    totalLapsDefault: 10,
+    totalLapsDefault: RACE_DEFAULTS.DEFAULT_LAPS,
     trackWidth: 162,
     kerbWidth: 16,
     pitWall: { x: 0, y: -2060, length: 2200 },
@@ -94,15 +97,16 @@ const RAW_TRACKS: Record<TrackId, Omit<ExtendedTrackData, "checkpoints">> = {
     startGrid: makeStartGrid(-2180, 34, 12),
   },
 
-  "monza-temple": {
-    id: "monza-temple",
-    name: "Monza Temple of Speed",
-    country: "Italy • Extreme Braking Chicanes (~72s Lap)",
+  "veloce-ring": {
+    id: "veloce-ring",
+    shortLabel: "VELOCE RING",
+    name: "Autodromo Veloce",
+    country: "Power & Heavy Braking (~65s Lap)",
     difficulty: "Hard",
     description:
-      "Blistering 335 km/h straights slamming into brutal 80 km/h chicanes, double Lesmos, Ascari S-complex & sweeping Parabolica.",
+      "Flat-out 330 km/h straights slamming into heavy braking chicanes, fast twin right-handers, and a sweeping final bend.",
     skyColor: "#9cc2e6",
-    totalLapsDefault: 10,
+    totalLapsDefault: RACE_DEFAULTS.DEFAULT_LAPS,
     trackWidth: 164,
     kerbWidth: 18,
     pitWall: { x: 0, y: -2175, length: 2400 },
@@ -142,15 +146,16 @@ const RAW_TRACKS: Record<TrackId, Omit<ExtendedTrackData, "checkpoints">> = {
     startGrid: makeStartGrid(-2300, 35, 12),
   },
 
-  "harbor-street": {
-    id: "harbor-street",
-    name: "Monaco Harbor Street",
-    country: "Monte Carlo • Narrow Street Gauntlet (~76s Lap)",
+  "azure-harbor": {
+    id: "azure-harbor",
+    shortLabel: "AZURE HARBOR",
+    name: "Azure Harbor Street Circuit",
+    country: "Tight Coastal Walls (~68s Lap)",
     difficulty: "Extreme",
     description:
-      "Unforgiving wall-lined street circuit with Sainte Devote, Casino Square, 180° Fairmont Hairpin, Tunnel sweep & Swimming Pool chicanes.",
+      "Unforgiving barrier-lined harbor streets with blind apexes, a 180° marina hairpin, and precision waterfront chicanes.",
     skyColor: "#78a9d6",
-    totalLapsDefault: 10,
+    totalLapsDefault: RACE_DEFAULTS.DEFAULT_LAPS,
     trackWidth: 134,
     kerbWidth: 14,
     pitWall: { x: 0, y: -1795, length: 1750 },
@@ -272,7 +277,7 @@ export function buildTrackById(trackId: TrackId = "apex-gp"): BuiltTrack {
     const bx = next.x - pt.x;
     const by = next.y - pt.y;
     const cross = ax * by - ay * bx;
-    const denom = (Math.hypot(ax, ay) * Math.hypot(bx, by)) || 1;
+    const denom = Math.hypot(ax, ay) * Math.hypot(bx, by) || 1;
     const curvature = cross / denom;
 
     return { x: pt.x, y: pt.y, nx, ny, tx, ty, curvature, cumDist: totalLength };
@@ -295,7 +300,7 @@ export function buildTrackById(trackId: TrackId = "apex-gp"): BuiltTrack {
     });
   }
 
-  // Real F1 rule: Start / Finish timing line (checkpoint 0) spans BOTH main straight & pit lane!
+  // Start / Finish timing line spans both main straight & pit lane
   const pitLineY = raw.pitLane[raw.pitBoxIndex].y;
   const cp0 = checkpoints[0];
   const minY = Math.min(cp0.a.y, cp0.b.y, pitLineY - 60);

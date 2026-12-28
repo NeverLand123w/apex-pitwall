@@ -1,10 +1,13 @@
+// apps/web/src/engine/carPhysics.ts
 import {
   CAR_TUNING,
   PIT_STOP,
   SURFACE_GRIP,
   TYRE_COMPOUNDS,
   type BrakeBias,
+  type CarNetSnapshot,
   type DriverInput,
+  type DrivingAssists,
   type EngineMode,
   type FourCornerTuple,
   type SurfaceType,
@@ -15,7 +18,7 @@ import { getPitBoxForSlot, type BuiltTrack } from "./tracks/circuits";
 import { detectSurface, type SurfaceQueryResult } from "./surface";
 
 const GEAR_SPEED_THRESHOLDS = [0, 85, 150, 215, 280, 345, 415, 480, 620];
-const REAL_BRAKE_DECEL = 250;
+const REAL_BRAKE_DECEL = 258;
 const WHEELBASE = 38;
 const MAX_WHEEL_LOCK_TAN = Math.tan((24 * Math.PI) / 180);
 
@@ -55,10 +58,16 @@ export class CarPhysics {
   ersActive = false;
   braking = false;
   hydroplaning = false;
+  tcActive = false;
+
+  assists: DrivingAssists = {
+    steeringAssist: true,
+    tractionControl: true,
+  };
 
   compound: TyreCompound = "SOFT";
   tyreWear: FourCornerTuple = [0, 0, 0, 0];
-  tyreTemp: FourCornerTuple = [80, 80, 82, 82];
+  tyreTemp: FourCornerTuple = [82, 82, 84, 84];
   frontWingDamage = 0;
   chassisDamage = 0;
   suspensionPullDir = 1;
@@ -102,9 +111,30 @@ export class CarPhysics {
     this.angle = spawn.angle;
     this.prevAngle = spawn.angle;
 
-    this.maxFuel = Math.max(20, Math.min(totalLaps, 8) * 3.4);
+    // Sprint-tuned tank: 3-5 lap races can run full tank or undercut; longer races need pit fuel
+    this.maxFuel = Math.max(16, Math.min(totalLaps + 0.6, 6.2) * 3.4);
     this.fuel = totalLaps <= 5 ? this.maxFuel : this.maxFuel * 0.85;
     this.fuelAtLapStart = this.fuel;
+  }
+
+  setAssists(partial: Partial<DrivingAssists>): void {
+    this.assists = { ...this.assists, ...partial };
+  }
+
+  restoreFromSnapshot(snap: CarNetSnapshot): void {
+    this.x = snap.x;
+    this.y = snap.y;
+    this.prevX = snap.x;
+    this.prevY = snap.y;
+    this.angle = snap.angle;
+    this.prevAngle = snap.angle;
+    this.speed = snap.speed;
+    this.vx = Math.cos(snap.angle) * snap.speed;
+    this.vy = Math.sin(snap.angle) * snap.speed;
+    this.steerAngle = snap.steerAngle;
+    this.inPitLane = snap.inPit;
+    this.spinVel = 0;
+    this.lossOfControlTimer = 0;
   }
 
   reset(): void {
@@ -130,13 +160,14 @@ export class CarPhysics {
     this.ersActive = false;
     this.braking = false;
     this.hydroplaning = false;
+    this.tcActive = false;
     this.compound = "SOFT";
     this.tyreWear = [0, 0, 0, 0];
-    this.tyreTemp = [80, 80, 82, 82];
+    this.tyreTemp = [82, 82, 84, 84];
     this.frontWingDamage = 0;
     this.chassisDamage = 0;
     this.retiredDNF = false;
-    this.maxFuel = Math.max(20, Math.min(this.totalLaps, 8) * 3.4);
+    this.maxFuel = Math.max(16, Math.min(this.totalLaps + 0.6, 6.2) * 3.4);
     this.fuel = this.totalLaps <= 5 ? this.maxFuel : this.maxFuel * 0.85;
     this.fuelAtLapStart = this.fuel;
     this.estimatedFuelPerLap = 3.2;
@@ -170,7 +201,7 @@ export class CarPhysics {
   fitFreshTyres(compound: TyreCompound): void {
     this.compound = compound;
     this.tyreWear = [0, 0, 0, 0];
-    this.tyreTemp = compound === "WET" ? [62, 62, 64, 64] : [78, 78, 80, 80];
+    this.tyreTemp = compound === "WET" ? [62, 62, 64, 64] : [80, 80, 82, 82];
   }
 
   repairDamage(): void {
@@ -244,6 +275,7 @@ export class CarPhysics {
     this.prevY = this.y;
     this.prevAngle = this.angle;
     this.lastImpact = null;
+    this.tcActive = false;
 
     if (this.retiredDNF) {
       this.angle += this.spinVel * dt;
@@ -284,9 +316,8 @@ export class CarPhysics {
     const slickWetSeverity = isSlick ? clamp(trackWetness, 0, 1) : 0;
     this.hydroplaning = slickWetSeverity > 0.22 && Math.abs(this.speed) > 150;
 
-    // Aero downforce builds with speed squared -> glues F1 car firmly to the tarmac!
     const preSpeedNorm = clamp(Math.abs(this.speed) / CAR_TUNING.MAX_SPEED, 0, 1.15);
-    const aeroDownforce = 1.0 + 0.55 * preSpeedNorm * preSpeedNorm;
+    const aeroDownforce = 1.0 + 0.58 * preSpeedNorm * preSpeedNorm;
 
     const wingGripPenalty = 1 - (this.frontWingDamage / 100) * 0.54;
     const chassisPowerPenalty = 1 - (this.chassisDamage / 100) * 0.55;
@@ -307,14 +338,22 @@ export class CarPhysics {
     let vForward = this.vx * fx + this.vy * fy;
     let vLateral = this.vx * rx + this.vy * ry;
 
-    const canUseErs = input.ersBoost && input.throttle && this.ers > 1 && this.fuel > 0;
-    this.ersActive = canUseErs;
-    this.braking = input.brake && vForward > 10;
+    const throttleTarget =
+      input.analogThrottle !== undefined
+        ? clamp(input.analogThrottle, 0, 1)
+        : input.throttle
+          ? 1
+          : 0;
+    const brakeTarget =
+      input.analogBrake !== undefined ? clamp(input.analogBrake, 0, 1) : input.brake ? 1 : 0;
 
-    // Crisp, grounded pedal buildup (no spongy lag!)
-    this.throttleSmooth += ((input.throttle ? 1 : 0) - this.throttleSmooth) * Math.min(1, 14 * dt);
+    const canUseErs = input.ersBoost && throttleTarget > 0.1 && this.ers > 1 && this.fuel > 0;
+    this.ersActive = canUseErs;
+    this.braking = brakeTarget > 0.08 && vForward > 10;
+
+    this.throttleSmooth += (throttleTarget - this.throttleSmooth) * Math.min(1, 14 * dt);
     if (this.braking) {
-      this.brakePressure = Math.min(1, this.brakePressure + dt * 8.5);
+      this.brakePressure += (brakeTarget - this.brakePressure) * Math.min(1, 10 * dt);
     } else {
       this.brakePressure = Math.max(0, this.brakePressure - dt * 13.0);
     }
@@ -327,16 +366,60 @@ export class CarPhysics {
       this.ers = Math.min(100, this.ers + CAR_TUNING.ERS_RECHARGE_PASSIVE_PER_SEC * dt);
     }
 
+    // Raw steering input: supports both analog Gamepad stick and binary keyboard keys
+    const rawSteer =
+      input.analogSteer !== undefined
+        ? clamp(input.analogSteer, -1, 1)
+        : (input.steerRight ? 1 : 0) - (input.steerLeft ? 1 : 0);
+
+    const absSpeed = Math.abs(vForward);
+    const speedNorm = clamp(absSpeed / CAR_TUNING.MAX_SPEED, 0, 1);
+
+    // Speed-sensitive steering smoothing: prevents twitchy binary Turn-1 spinouts on keyboard
+    const isAnalog = input.analogSteer !== undefined && Math.abs(rawSteer) < 0.99;
+    const assistScale =
+      this.assists.steeringAssist && !isAnalog
+        ? 1.0 - speedNorm * 0.34 // Gentler max lock at 300+ km/h, full lock in hairpins
+        : 1.0 - speedNorm * 0.12;
+    const targetSteerAngle = rawSteer * 0.55 * assistScale;
+
+    const steerInRate = this.assists.steeringAssist && !isAnalog ? 9.5 - speedNorm * 3.0 : 14.0;
+    const steerReturnRate = 22.0;
+    const steerRate = rawSteer === 0 ? steerReturnRate : steerInRate;
+    const steerSmooth = 1 - Math.exp(-steerRate * dt);
+    this.steerAngle += (targetSteerAngle - this.steerAngle) * steerSmooth;
+    const steerNorm = this.steerAngle / 0.55;
+
+    // Optional Traction Control: modulates rear wheelspin under high steer/slip/wet exit
+    let tcPowerCut = 1.0;
+    if (this.throttleSmooth > 0.25 && vForward > 0) {
+      const exitInstability =
+        Math.abs(steerNorm) * 0.45 +
+        Math.min(1, Math.abs(this.slipAngle) * 3.5) * 0.55 +
+        slickWetSeverity * 0.45 +
+        (this.surface === "KERB" ? 0.25 : 0);
+
+      if (this.assists.tractionControl) {
+        if (exitInstability > 0.52) {
+          this.tcActive = true;
+          tcPowerCut = clamp(1 - (exitInstability - 0.52) * 0.42, 0.7, 1.0);
+        }
+      } else if (exitInstability > 0.65 && absSpeed > 90 && absSpeed < 340) {
+        // Without TC, aggressive full throttle on kerbs/wet kicks the rear tail slightly
+        const oversteerKick = Math.sign(steerNorm || 1) * (exitInstability - 0.65) * 0.9;
+        this.spinVel = clamp(this.spinVel + oversteerKick * dt * 2.2, -3.5, 3.5);
+      }
+    }
+
     const outOfFuelMult = this.fuel <= 0 ? 0.25 : 1.0;
     const ersMult = this.ersActive ? CAR_TUNING.ERS_POWER_MULTIPLIER : 1.0;
     const stunPowerMult = this.lossOfControlTimer > 0 ? 0.45 : 1.0;
-    const powerMult = ersMult * outOfFuelMult * chassisPowerPenalty * stunPowerMult;
+    const powerMult = ersMult * outOfFuelMult * chassisPowerPenalty * stunPowerMult * tcPowerCut;
 
     if (this.throttleSmooth > 0.01) {
       const gravelTraction = inDeepGravel ? 0.52 : 1.0;
       const lowSpeedBlend = clamp(1 - Math.abs(vForward) / 140, 0, 1);
-      const tyreLaunchTraction =
-        1 - lowSpeedBlend * (1 - clamp(totalGrip, 0.45, 1.0)) * 0.45;
+      const tyreLaunchTraction = 1 - lowSpeedBlend * (1 - clamp(totalGrip, 0.45, 1.0)) * 0.45;
       const wetWheelspin = 1 - slickWetSeverity * lowSpeedBlend * 0.35;
       const traction = tyreLaunchTraction * wetWheelspin * gravelTraction;
 
@@ -344,9 +427,8 @@ export class CarPhysics {
         CAR_TUNING.ACCELERATION * 1.15 * powerMult * traction * this.throttleSmooth * dt;
     }
 
-    if (input.brake) {
+    if (brakeTarget > 0.08) {
       if (vForward > 8) {
-        const speedNorm = clamp(vForward / CAR_TUNING.MAX_SPEED, 0, 1);
         const aeroBrakeBoost = 0.9 + speedNorm * 0.32;
         const wetBrakeMult = 1 - slickWetSeverity * 0.52;
         const effectiveDecel =
@@ -359,26 +441,16 @@ export class CarPhysics {
         vForward -= effectiveDecel * dt;
         if (vForward < 0) vForward = 0;
       } else {
-        vForward -= CAR_TUNING.ACCELERATION * 0.46 * dt;
+        vForward -= CAR_TUNING.ACCELERATION * 0.46 * brakeTarget * dt;
       }
     }
 
-    // Direct, crisp F1 steering rack (eliminates rubbery/boaty feel!)
-    const steerInput = (input.steerRight ? 1 : 0) - (input.steerLeft ? 1 : 0);
-    const steerRate = steerInput === 0 ? 22 : 14;
-    const steerSmooth = 1 - Math.exp(-steerRate * dt);
-    this.steerAngle += (steerInput * 0.55 - this.steerAngle) * steerSmooth;
-    const steerNorm = this.steerAngle / 0.55;
-
-    const absSpeed = Math.abs(vForward);
-
-    // Real aerodynamic drag + natural engine braking when lifting off throttle (gives car real weight!)
-    const engineBrake = !input.throttle && !input.brake && absSpeed > 15 ? 46 : 0;
-    const cornerScrubDrag = Math.abs(steerNorm) * (absSpeed / CAR_TUNING.MAX_SPEED) * 95;
+    const engineBrake = throttleTarget < 0.05 && brakeTarget < 0.05 && absSpeed > 15 ? 46 : 0;
+    const cornerScrubDrag = Math.abs(steerNorm) * speedNorm * 92;
     const gravelDragMult = inDeepGravel ? 3.8 : surfaceProps.dragMult;
     const dragCoeff = 0.22 * gravelDragMult * wingDragPenalty;
     const dragForce =
-      dragCoeff * vForward * (absSpeed / CAR_TUNING.MAX_SPEED) +
+      dragCoeff * vForward * speedNorm +
       Math.sign(vForward) * (cornerScrubDrag + engineBrake);
     const rolling =
       Math.sign(vForward) *
@@ -391,19 +463,17 @@ export class CarPhysics {
       : CAR_TUNING.MAX_SPEED * ersMult * outOfFuelMult * chassisPowerPenalty * offTrackCap;
     vForward = clamp(vForward, -CAR_TUNING.REVERSE_MAX_SPEED, maxAllowedSpeed);
 
-    // Crisp Ackermann Wheelbase Steering + Centripetal Grip Limit (ZERO haunted wet wobble!)
     const ackermannMaxYaw = (absSpeed / WHEELBASE) * MAX_WHEEL_LOCK_TAN;
-
     const trailBrakeBite =
       this.braking && this.brakePressure < 0.85
         ? 1.18
         : this.braking && slickWetSeverity > 0.25
           ? 0.72
-          : input.throttle && absSpeed > 260
-            ? 0.88
+          : throttleTarget > 0.5 && absSpeed > 260
+            ? 0.9
             : 1.0;
 
-    const maxLatAccel = 360 * totalGrip * trailBrakeBite;
+    const maxLatAccel = 365 * totalGrip * trailBrakeBite;
     const centripetalMaxYaw = absSpeed > 20 ? maxLatAccel / absSpeed : ackermannMaxYaw;
     const effectiveMaxYaw = Math.min(ackermannMaxYaw, centripetalMaxYaw);
 
@@ -413,10 +483,15 @@ export class CarPhysics {
         ? ((this.frontWingDamage - 25) / 75) * 0.24 * this.suspensionPullDir
         : 0;
 
-    // Gentle real understeer/oversteer resistance on wet slicks (no sinusoidal auto-wiggle!)
+    // Gentle stability counter-steer when Steering Assist is active
+    const stabilityAssistYaw =
+      this.assists.steeringAssist && this.lossOfControlTimer <= 0
+        ? -clamp(this.slipAngle * 1.2, -0.35, 0.35)
+        : 0;
+
     const wetTurnCut = 1 - slickWetSeverity * 0.28;
     const yawRate =
-      (steerNorm * effectiveMaxYaw * wetTurnCut + bentPull) * reverseSign;
+      (steerNorm * effectiveMaxYaw * wetTurnCut + bentPull + stabilityAssistYaw) * reverseSign;
 
     this.angle += yawRate * dt;
 
@@ -430,28 +505,35 @@ export class CarPhysics {
     vForward = worldVx * newFx + worldVy * newFy;
     vLateral = worldVx * newRx + worldVy * newRy;
 
-    // Rock-solid planted F1 downforce grip on dry asphalt; slides ONLY when grip is genuinely broken!
     const maxWear = Math.max(...this.tyreWear);
     const wornSlideMult = maxWear > 70 ? 1 - ((maxWear - 70) / 30) * 0.55 : 1.0;
     const grassSlideMult = this.surface === "GRASS" ? 0.3 : 1.0;
     const stunGripCut = this.lossOfControlTimer > 0 ? 0.14 : 1.0;
     const wetLateralCut = 1 - slickWetSeverity * 0.85;
+    const tcLateralBoost = this.assists.tractionControl ? 1.18 : 1.0;
 
     const lateralGripStrength = Math.max(
       2.2,
-      48.0 * aeroDownforce * totalGrip * wornSlideMult * grassSlideMult * wetLateralCut * stunGripCut
+      48.0 *
+        aeroDownforce *
+        totalGrip *
+        wornSlideMult *
+        grassSlideMult *
+        wetLateralCut *
+        stunGripCut *
+        tcLateralBoost
     );
     vLateral *= Math.exp(-lateralGripStrength * dt);
 
     if (this.lossOfControlTimer <= 0) {
       const maxLateralRatio =
         slickWetSeverity > 0.22
-          ? 0.12 + slickWetSeverity * 0.36
+          ? 0.12 + slickWetSeverity * 0.34
           : this.surface === "GRASS"
             ? 0.3
             : maxWear > 75
               ? 0.12
-              : 0.025; // Ultra-planted < 1.5° slip angle on healthy dry F1 tyres!
+              : 0.025;
       const maxLateral = absSpeed * maxLateralRatio;
       vLateral = clamp(vLateral, -maxLateral, maxLateral);
     }
@@ -471,8 +553,8 @@ export class CarPhysics {
       Math.abs(this.speed) > 25 ? Math.atan2(this.lateralSpeed, Math.abs(this.speed)) : 0;
 
     this.updateGearAndRpm(Math.abs(this.speed));
-    this.updateTyres(input, steerInput, dt, trackWetness);
-    this.updateFuel(input, currentLap, dt);
+    this.updateTyres(throttleTarget > 0.1, rawSteer, dt, trackWetness);
+    this.updateFuel(throttleTarget, currentLap, dt);
 
     if (Math.abs(this.speed) > 60) {
       const grimeMult = this.surface === "GRASS" ? 4.0 : trackWetness > 0.2 ? 2.2 : 1.0;
@@ -547,7 +629,7 @@ export class CarPhysics {
       Math.abs(this.y - pw.y) < 210 && Math.abs(this.x - pw.x) < pw.length * 0.92;
 
     const halfW = this.track.data.trackWidth * 0.5;
-    const isStreet = this.track.data.id === "harbor-street";
+    const isStreet = this.track.data.id === "azure-harbor";
     const s = this.track.samples[surf.nearestSampleIndex];
 
     const dx = this.x - s.x;
@@ -629,7 +711,7 @@ export class CarPhysics {
       const temp = this.tyreTemp[i];
 
       let wearMult = 1 - (wear / 100) * 0.24;
-      if (wear > 68) wearMult -= ((wear - 68) / 32) * 0.32;
+      if (wear > 68) wearMult -= ((wear - 68) / 32) * 0.34;
 
       let tempMult = 1.0;
       if (temp < compoundCfg.optimalTempMin) {
@@ -644,7 +726,7 @@ export class CarPhysics {
   }
 
   private updateTyres(
-    input: DriverInput,
+    onThrottle: boolean,
     steerInput: number,
     dt: number,
     trackWetness: number
@@ -661,7 +743,7 @@ export class CarPhysics {
     const rightCornerLoad = 1 + Math.max(0, -steerInput) * 0.55 * speedRatio;
 
     const frontBrakeLoad = this.braking ? 1.28 : 1.0;
-    const rearAccelLoad = input.throttle ? 1.22 : 1.0;
+    const rearAccelLoad = onThrottle ? 1.22 : 1.0;
 
     const cornerLoads: FourCornerTuple = [
       leftCornerLoad * frontBrakeLoad,
@@ -674,7 +756,8 @@ export class CarPhysics {
 
     for (let i = 0; i < 4; i++) {
       const load = cornerLoads[i];
-      const baseWearPerSec = 0.24 * compoundCfg.wearRate * surfaceAbrasion * wetOnDryPenalty;
+      // Tuned for 3-5 lap sprints so Softs reach grip cliff around lap 3-4
+      const baseWearPerSec = 0.28 * compoundCfg.wearRate * surfaceAbrasion * wetOnDryPenalty;
       const wearDelta =
         speedRatio > 0.05
           ? baseWearPerSec * (0.35 + speedRatio * 0.65 + slipLoad * 0.55) * load * dt
@@ -693,8 +776,8 @@ export class CarPhysics {
     }
   }
 
-  private updateFuel(input: DriverInput, currentLap: number, dt: number): void {
-    const throttleLoad = input.throttle ? 1.0 : 0.16;
+  private updateFuel(throttleAmount: number, currentLap: number, dt: number): void {
+    const throttleLoad = 0.16 + throttleAmount * 0.84;
     const burnRate = CAR_TUNING.BASE_FUEL_BURN_PER_SEC * 0.82 * throttleLoad;
 
     this.fuel = Math.max(0, this.fuel - burnRate * dt);

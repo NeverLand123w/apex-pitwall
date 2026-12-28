@@ -1,3 +1,4 @@
+// apps/web/src/engine/aiRivals.ts
 import { PIT_STOP } from "@apex/shared";
 import type { BuiltTrack } from "./tracks/circuits";
 
@@ -39,7 +40,8 @@ export interface AiRivalCar {
   pitState: "ON_TRACK" | "PIT_LANE" | "IN_BOX";
   pitSampleIdx: number;
   pitBoxTimer: number;
-  pitted: boolean;
+  pitStopsDone: number;
+  servicedThisVisit: boolean;
 }
 
 export interface SafetyCarEntity {
@@ -96,17 +98,17 @@ const DIFFICULTY_SPEED: Record<AiDifficulty, { top: number; cornerLat: number; a
 };
 
 const RIVAL_ROSTER = [
-  { id: "ai-1", name: "VER", color: "#2563eb", skill: 1.035, laneOffset: -24 },
-  { id: "ai-2", name: "HAM", color: "#14b8a6", skill: 1.02, laneOffset: 24 },
-  { id: "ai-3", name: "NOR", color: "#f97316", skill: 1.01, laneOffset: -18 },
-  { id: "ai-4", name: "LEC", color: "#eab308", skill: 0.995, laneOffset: 18 },
-  { id: "ai-5", name: "PIA", color: "#a855f7", skill: 0.985, laneOffset: -12 },
-  { id: "ai-6", name: "ALO", color: "#10b981", skill: 0.975, laneOffset: 12 },
-  { id: "ai-7", name: "RUS", color: "#06b6d4", skill: 0.965, laneOffset: -20 },
-  { id: "ai-8", name: "SAI", color: "#f43f5e", skill: 0.955, laneOffset: 20 },
-  { id: "ai-9", name: "GAS", color: "#ec4899", skill: 0.945, laneOffset: -10 },
-  { id: "ai-10", name: "ALB", color: "#3b82f6", skill: 0.935, laneOffset: 10 },
-  { id: "ai-11", name: "TSU", color: "#84cc16", skill: 0.925, laneOffset: 0 },
+  { id: "ai-1", name: "VEX", color: "#2563eb", skill: 1.035, laneOffset: -24 },
+  { id: "ai-2", name: "KAI", color: "#14b8a6", skill: 1.02, laneOffset: 24 },
+  { id: "ai-3", name: "REX", color: "#f97316", skill: 1.01, laneOffset: -18 },
+  { id: "ai-4", name: "SOL", color: "#eab308", skill: 0.995, laneOffset: 18 },
+  { id: "ai-5", name: "ZED", color: "#a855f7", skill: 0.985, laneOffset: -12 },
+  { id: "ai-6", name: "NOV", color: "#10b981", skill: 0.975, laneOffset: 12 },
+  { id: "ai-7", name: "JAX", color: "#06b6d4", skill: 0.965, laneOffset: -20 },
+  { id: "ai-8", name: "LUX", color: "#f43f5e", skill: 0.955, laneOffset: 20 },
+  { id: "ai-9", name: "TOR", color: "#ec4899", skill: 0.945, laneOffset: -10 },
+  { id: "ai-10", name: "FIN", color: "#3b82f6", skill: 0.935, laneOffset: 10 },
+  { id: "ai-11", name: "ACE", color: "#84cc16", skill: 0.925, laneOffset: 0 },
 ];
 
 function shortestAngleDelta(from: number, to: number): number {
@@ -123,18 +125,21 @@ export class AiRivalManager {
   private readonly pitBoxSampleIdx: number;
   private difficulty: AiDifficulty;
   private totalLaps: number;
+  private mandatoryPitStops: number;
   private raceElapsedSec = 0;
 
   constructor(
     private readonly track: BuiltTrack,
     difficulty: AiDifficulty = "PRO",
     aiCount = 9,
-    totalLaps = 10,
-    playerGridSlot = 5
+    totalLaps = 5,
+    playerGridSlot = 5,
+    mandatoryPitStops = 1
   ) {
     this.sampleCount = track.samples.length;
     this.difficulty = difficulty;
     this.totalLaps = totalLaps;
+    this.mandatoryPitStops = mandatoryPitStops;
 
     const pitStart = track.pitSamples[0];
     let bestEntry = 0;
@@ -176,17 +181,19 @@ export class AiRivalManager {
       reason: "",
     };
 
-    this.reset(aiCount, difficulty, totalLaps, playerGridSlot);
+    this.reset(aiCount, difficulty, totalLaps, playerGridSlot, mandatoryPitStops);
   }
 
   reset(
     aiCount = this.cars.length || 9,
     difficulty = this.difficulty,
     totalLaps = this.totalLaps,
-    playerGridSlot = 5
+    playerGridSlot = 5,
+    mandatoryPitStops = this.mandatoryPitStops
   ): void {
     this.difficulty = difficulty;
     this.totalLaps = totalLaps;
+    this.mandatoryPitStops = mandatoryPitStops;
     this.raceElapsedSec = 0;
     this.localYellowFlag = false;
     this.cars.length = 0;
@@ -203,7 +210,13 @@ export class AiRivalManager {
       if (slotIdx === playerGridSlot) continue;
       const cfg = RIVAL_ROSTER[aiPlaced % RIVAL_ROSTER.length];
       const slot = grid[slotIdx];
-      const pitLap = Math.max(2, Math.floor(totalLaps * 0.42) + (aiPlaced % 3));
+
+      const maxPitLap = Math.max(1, totalLaps - 1);
+      const basePitLap =
+        mandatoryPitStops >= 2
+          ? Math.max(1, Math.floor(totalLaps / 3))
+          : Math.max(1, Math.floor(totalLaps * 0.45));
+      const pitLap = Math.min(maxPitLap, basePitLap + (aiPlaced % 2));
 
       const startSample = this.findNearestSample(slot.x, slot.y);
       const startRel = (startSample - sfIdx + this.sampleCount) % this.sampleCount;
@@ -242,7 +255,8 @@ export class AiRivalManager {
         pitState: "ON_TRACK",
         pitSampleIdx: 0,
         pitBoxTimer: 0,
-        pitted: false,
+        pitStopsDone: 0,
+        servicedThisVisit: false,
       });
       aiPlaced++;
     }
@@ -333,26 +347,35 @@ export class AiRivalManager {
         ai.speed = 0;
         ai.braking = true;
         if (ai.pitBoxTimer <= 0) {
-          ai.pitted = true;
+          ai.pitStopsDone += 1;
+          ai.servicedThisVisit = true;
           ai.tyreWear = 0;
           ai.damage = 0;
           ai.onWetTyres = trackWetness > 0.22;
           ai.pitState = "PIT_LANE";
           ai.pitSampleIdx = Math.min(pitSamples.length - 1, this.pitBoxSampleIdx + 2);
+          if (ai.pitStopsDone < this.mandatoryPitStops) {
+            ai.pitLap = Math.min(Math.max(1, this.totalLaps - 1), ai.lap + 2);
+          }
         }
         continue;
       }
 
       if (ai.pitState === "PIT_LANE") {
-        const target = pitSamples[ai.pitSampleIdx];
-        const distToTarget = Math.hypot(target.x - ai.x, target.y - ai.y);
-
-        if (!ai.pitted && ai.pitSampleIdx >= this.pitBoxSampleIdx && distToTarget < 28) {
+        // Check arrival at pit box directly BEFORE advancing pit waypoints
+        const distToBox = Math.hypot(
+          this.track.pitBoxPoint.x - ai.x,
+          this.track.pitBoxPoint.y - ai.y
+        );
+        if (!ai.servicedThisVisit && distToBox < 46) {
           ai.pitState = "IN_BOX";
-          ai.pitBoxTimer = 2.4 + ai.damage * 0.05;
+          ai.pitBoxTimer = 2.2 + ai.damage * 0.04;
           ai.speed = 0;
           continue;
         }
+
+        const target = pitSamples[ai.pitSampleIdx];
+        const distToTarget = Math.hypot(target.x - ai.x, target.y - ai.y);
 
         if (distToTarget < 34) {
           ai.pitSampleIdx++;
@@ -369,9 +392,7 @@ export class AiRivalManager {
         ai.steerAngle = Math.max(-0.55, Math.min(0.55, diff * 1.4));
         ai.angle += Math.max(-4.0, Math.min(4.0, diff * 7.5)) * dt;
 
-        const approachingBox =
-          !ai.pitted &&
-          Math.hypot(this.track.pitBoxPoint.x - ai.x, this.track.pitBoxPoint.y - ai.y) < 150;
+        const approachingBox = !ai.servicedThisVisit && distToBox < 165;
         const pitTargetSpeed = approachingBox ? 65 : PIT_STOP.PIT_SPEED_LIMIT * 0.92;
         if (ai.speed < pitTargetSpeed) {
           ai.speed = Math.min(pitTargetSpeed, ai.speed + 280 * dt);
@@ -385,14 +406,18 @@ export class AiRivalManager {
         ai.x += Math.cos(ai.angle) * ai.speed * dt;
         ai.y += Math.sin(ai.angle) * ai.speed * dt;
 
-        // Count lap cleanly when crossing Start/Finish inside the pit lane!
         if (prevPitX < sfX && ai.x >= sfX) {
           ai.lap += 1;
         }
+
+        const nearPitTrackIdx = this.findNearestSample(ai.x, ai.y);
+        const pitRel = (nearPitTrackIdx - this.track.startFinishIndex + n) % n;
+        ai.sampleIdx = nearPitTrackIdx;
+        ai.progressSamples = Math.max(0, ai.lap - 1) * n + pitRel;
         continue;
       }
 
-      // ON-TRACK INTELLIGENT RACING
+      // ON-TRACK RACING
       let bestIdx = ai.sampleIdx;
       let bestDistSq = Infinity;
       for (let offset = -4; offset <= 12; offset++) {
@@ -419,20 +444,25 @@ export class AiRivalManager {
             : nextRel
           : (ai.lap - 1) * n + nextRel;
 
+      const needsMandatoryPit =
+        ai.pitStopsDone < this.mandatoryPitStops && ai.lap >= ai.pitLap;
       const needsWetSwap = trackWetness > 0.28 && !ai.onWetTyres;
       const needsDrySwap = trackWetness < 0.1 && ai.onWetTyres;
       const wantsPit =
-        (!ai.pitted && (ai.lap >= ai.pitLap || (scActive && ai.lap >= 2 && ai.tyreWear > 18))) ||
+        needsMandatoryPit ||
+        (scActive && ai.lap >= 1 && ai.tyreWear > 22 && ai.pitStopsDone === 0) ||
         ai.tyreWear >= 74 ||
         ai.damage >= 35 ||
         needsWetSwap ||
         needsDrySwap;
 
-      const distToPitEntry = Math.abs(bestIdx - this.pitEntrySampleIdx);
-      if (wantsPit && distToPitEntry <= 6) {
+      const rawEntryDiff = Math.abs(bestIdx - this.pitEntrySampleIdx);
+      const distToPitEntry = Math.min(rawEntryDiff, n - rawEntryDiff);
+
+      if (wantsPit && ai.lap >= 1 && distToPitEntry <= 7) {
         ai.pitState = "PIT_LANE";
-        ai.pitSampleIdx = 0;
-        ai.pitted = false;
+        ai.pitSampleIdx = Math.min(2, pitSamples.length - 1);
+        ai.servicedThisVisit = false;
         continue;
       }
 
@@ -550,7 +580,7 @@ export class AiRivalManager {
 
       ai.tyreWear = Math.min(
         92,
-        ai.tyreWear + (ai.onWetTyres && trackWetness < 0.12 ? 0.36 : 0.15) * dt
+        ai.tyreWear + (ai.onWetTyres && trackWetness < 0.12 ? 0.36 : 0.18) * dt
       );
       const wearMult = 1 - (ai.tyreWear / 100) * 0.08;
       const dmgMult = 1 - (ai.damage / 100) * 0.52;
@@ -586,7 +616,6 @@ export class AiRivalManager {
       ai.x += (Math.cos(ai.angle) * ai.speed + ai.knockVx) * dt;
       ai.y += (Math.sin(ai.angle) * ai.speed + ai.knockVy) * dt;
 
-      // Two-Way Crash Physics (skipped when player is ghosted in pit / pit exit!)
       const dx = player.x - ai.x;
       const dy = player.y - ai.y;
       const dist = Math.hypot(dx, dy);
@@ -657,7 +686,7 @@ export class AiRivalManager {
     const idx = this.findNearestSample(ai.x, ai.y);
     const s = this.track.samples[idx];
     const halfW = this.track.data.trackWidth * 0.5;
-    const maxR = halfW + (this.track.data.id === "harbor-street" ? 14 : 44);
+    const maxR = halfW + (this.track.data.id === "azure-harbor" ? 14 : 44);
     const dx = ai.x - s.x;
     const dy = ai.y - s.y;
     const dist = Math.hypot(dx, dy);
@@ -756,7 +785,7 @@ export class AiRivalManager {
         isPlayer: false,
         lap: Math.max(1, ai.lap),
         progressScore: ai.retiredDNF ? -9999 : ai.progressSamples,
-        pitStopsDone: ai.pitted ? 1 : 0,
+        pitStopsDone: ai.pitStopsDone,
         inPit: ai.pitState !== "ON_TRACK",
       })),
     ];

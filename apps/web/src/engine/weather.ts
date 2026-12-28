@@ -1,3 +1,4 @@
+// apps/web/src/engine/weather.ts
 export type WeatherScenario = "DRY" | "SHOWER" | "STORM";
 
 function makePrng(seed: number): () => number {
@@ -34,26 +35,27 @@ export class WeatherSystem {
     const rand = seed ? makePrng(seed) : Math.random;
     const roll = rand();
 
-    if (roll < 0.55) {
+    if (roll < 0.48) {
       this.scenario = "DRY";
       this.forecastLabel = "CLEAR SKIES";
       this.stormStartSec = 99999;
       this.stormPeakSec = 99999;
       this.stormEndSec = 99999;
       this.peakIntensity = 0;
-    } else if (roll < 0.85) {
+    } else if (roll < 0.82) {
+      // Hits around Lap 2-3 of a 3-5 lap sprint
       this.scenario = "SHOWER";
       this.forecastLabel = "SHOWER POSSIBLE";
-      this.stormStartSec = 55 + rand() * 110;
-      this.stormPeakSec = this.stormStartSec + 30;
-      this.stormEndSec = this.stormPeakSec + 40;
-      this.peakIntensity = 0.65;
+      this.stormStartSec = 32 + rand() * 38;
+      this.stormPeakSec = this.stormStartSec + 22;
+      this.stormEndSec = this.stormPeakSec + 36;
+      this.peakIntensity = 0.68;
     } else {
       this.scenario = "STORM";
       this.forecastLabel = "STORM WARNING";
-      this.stormStartSec = 40 + rand() * 90;
-      this.stormPeakSec = this.stormStartSec + 34;
-      this.stormEndSec = this.stormPeakSec + 58;
+      this.stormStartSec = 26 + rand() * 32;
+      this.stormPeakSec = this.stormStartSec + 24;
+      this.stormEndSec = this.stormPeakSec + 52;
       this.peakIntensity = 1.0;
     }
   }
@@ -75,9 +77,10 @@ export class WeatherSystem {
     this.rainIntensity = this.sampleRainAt(this.elapsedSec);
 
     if (this.rainIntensity > 0.04) {
-      this.trackWetness = Math.min(1, this.trackWetness + this.rainIntensity * 0.08 * dt);
+      // Track saturates quickly enough for sprint pit decisions
+      this.trackWetness = Math.min(1, this.trackWetness + this.rainIntensity * 0.11 * dt);
     } else if (this.trackWetness > 0) {
-      this.trackWetness = Math.max(0, this.trackWetness - 0.015 * dt);
+      this.trackWetness = Math.max(0, this.trackWetness - 0.025 * dt);
     }
   }
 

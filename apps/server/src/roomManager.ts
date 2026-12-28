@@ -1,11 +1,15 @@
+// apps/server/src/roomManager.ts
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import {
   NETWORK,
+  RACE_DEFAULTS,
   type CarNetSnapshot,
+  type LapCompleteReport,
+  type PitCompleteReport,
   type RaceLobbySettings,
   type RaceRoomState,
 } from "@apex/shared";
-
-const MAX_HUMAN_PLAYERS = 8;
+import { validateLapReport, validatePitReport } from "./validation";
 
 const DEFAULT_LIVERIES = [
   "#dc2626",
@@ -18,21 +22,48 @@ const DEFAULT_LIVERIES = [
   "#ec4899",
 ];
 
+interface PlayerRaceLedger {
+  verifiedLaps: number;
+  bestVerifiedLapMs: number | null;
+  verifiedPitStops: number;
+  lastLapAt: number;
+  lastPitAt: number;
+}
+
 interface InternalRoom {
   state: RaceRoomState;
   socketByPlayerId: Map<string, string>;
+  reconnectTokenByPlayerId: Map<string, string>;
   disconnectTimers: Map<string, ReturnType<typeof setTimeout>>;
   lastSnapshotByPlayer: Map<string, { snap: CarNetSnapshot; at: number }>;
+  ledgerByPlayer: Map<string, PlayerRaceLedger>;
 }
 
 function defaultSettings(): RaceLobbySettings {
   return {
     trackId: "apex-gp",
-    totalLaps: 10,
+    totalLaps: RACE_DEFAULTS.DEFAULT_LAPS,
     mandatoryPitStops: 1,
     aiCount: 4,
+    autoBackfill: true,
     aiDifficulty: "PRO",
   };
+}
+
+function computeEffectiveAiCount(settings: RaceLobbySettings, humanCount: number): number {
+  if (settings.autoBackfill) {
+    return Math.max(0, Math.min(10, RACE_DEFAULTS.TARGET_GRID_SIZE - humanCount));
+  }
+  return Math.max(0, Math.min(10, settings.aiCount));
+}
+
+function generateReconnectToken(): string {
+  return randomBytes(24).toString("hex");
+}
+
+function safeTokenMatch(expected: string, candidate?: string): boolean {
+  if (!candidate || expected.length !== candidate.length) return false;
+  return timingSafeEqual(Buffer.from(expected), Buffer.from(candidate));
 }
 
 function generateRoomCode(existing: Set<string>): string {
@@ -47,19 +78,37 @@ function generateRoomCode(existing: Set<string>): string {
   throw new Error("Could not allocate unique room code");
 }
 
+function snapshotState(internal: InternalRoom): RaceRoomState {
+  internal.state.effectiveAiCount = computeEffectiveAiCount(
+    internal.state.settings,
+    internal.state.players.length
+  );
+  internal.state.serverTime = Date.now();
+  return internal.state;
+}
+
 export class RoomManager {
   private rooms = new Map<string, InternalRoom>();
   private socketToRoom = new Map<string, { code: string; playerId: string }>();
 
-  createRoom(displayName: string, playerId: string, socketId: string): RaceRoomState {
+  createRoom(
+    displayName: string,
+    playerId: string,
+    socketId: string
+  ): { room: RaceRoomState; reconnectToken: string } {
     const code = generateRoomCode(new Set(this.rooms.keys()));
+    const settings = defaultSettings();
+    const token = generateReconnectToken();
+
     const state: RaceRoomState = {
       code,
       hostId: playerId,
       status: "LOBBY",
-      settings: defaultSettings(),
+      settings,
+      effectiveAiCount: computeEffectiveAiCount(settings, 1),
       raceSeed: null,
       lightsOutAt: null,
+      serverTime: Date.now(),
       players: [
         {
           id: playerId,
@@ -73,43 +122,96 @@ export class RoomManager {
       ],
     };
 
-    this.rooms.set(code, {
+    const internal: InternalRoom = {
       state,
       socketByPlayerId: new Map([[playerId, socketId]]),
+      reconnectTokenByPlayerId: new Map([[playerId, token]]),
       disconnectTimers: new Map(),
       lastSnapshotByPlayer: new Map(),
-    });
+      ledgerByPlayer: new Map(),
+    };
+
+    this.rooms.set(code, internal);
     this.socketToRoom.set(socketId, { code, playerId });
-    return state;
+    return { room: snapshotState(internal), reconnectToken: token };
   }
 
   joinRoom(
     rawCode: string,
     displayName: string,
     playerId: string,
-    socketId: string
-  ): { ok: true; room: RaceRoomState; reconnected: boolean } | { ok: false; error: string } {
+    socketId: string,
+    reconnectToken?: string
+  ):
+    | {
+      ok: true;
+      room: RaceRoomState;
+      reconnectToken: string;
+      reconnected: boolean;
+      restoreState: CarNetSnapshot | null;
+    }
+    | { ok: false; error: string } {
     const code = rawCode.toUpperCase();
     const internal = this.rooms.get(code);
     if (!internal) return { ok: false, error: `Room ${code} not found` };
 
     const existing = internal.state.players.find((p) => p.id === playerId);
     if (existing) {
+      const currentOwnerSocket = internal.socketByPlayerId.get(playerId);
+      const isSameSocket = currentOwnerSocket === socketId;
+      const expectedToken = internal.reconnectTokenByPlayerId.get(playerId);
+      const tokenMatches = Boolean(expectedToken && safeTokenMatch(expectedToken, reconnectToken));
+
+      // Allow if:
+      // 1) Same live WebSocket (e.g. navigating from "/" -> "/room/[code]" right after create)
+      // 2) Valid reconnect token (e.g. F5 refresh or Wi-Fi drop reconnect)
+      // 3) Seat is currently disconnected and no wrong token was supplied
+      const providedWrongToken = Boolean(reconnectToken && expectedToken && !tokenMatches);
+      const authorized = isSameSocket || tokenMatches || (!existing.connected && !providedWrongToken);
+
+      if (!authorized) {
+        return { ok: false, error: "Invalid session token for this seat" };
+      }
+
       const pending = internal.disconnectTimers.get(playerId);
       if (pending) {
         clearTimeout(pending);
         internal.disconnectTimers.delete(playerId);
       }
+
+      if (currentOwnerSocket && currentOwnerSocket !== socketId) {
+        this.socketToRoom.delete(currentOwnerSocket);
+      }
+
+      const wasDisconnected = !existing.connected;
       existing.connected = true;
       existing.disconnectedAt = null;
       if (displayName) existing.displayName = displayName;
       internal.socketByPlayerId.set(playerId, socketId);
       this.socketToRoom.set(socketId, { code, playerId });
-      return { ok: true, room: internal.state, reconnected: true };
+
+      const activeToken = expectedToken ?? generateReconnectToken();
+      internal.reconnectTokenByPlayerId.set(playerId, activeToken);
+
+      const restoreState =
+        internal.state.status === "RACING"
+          ? internal.lastSnapshotByPlayer.get(playerId)?.snap ?? null
+          : null;
+
+      return {
+        ok: true,
+        room: snapshotState(internal),
+        reconnectToken: activeToken,
+        reconnected: wasDisconnected,
+        restoreState,
+      };
     }
 
-    if (internal.state.players.length >= MAX_HUMAN_PLAYERS) {
-      return { ok: false, error: `Room ${code} is full (max ${MAX_HUMAN_PLAYERS} racers)` };
+    if (internal.state.players.length >= NETWORK.MAX_HUMAN_PLAYERS) {
+      return {
+        ok: false,
+        error: `Room ${code} is full (max ${NETWORK.MAX_HUMAN_PLAYERS} racers)`,
+      };
     }
 
     if (internal.state.status === "RACING") {
@@ -125,6 +227,7 @@ export class RoomManager {
       DEFAULT_LIVERIES.find((c) => !usedColors.has(c)) ??
       DEFAULT_LIVERIES[gridSlot % DEFAULT_LIVERIES.length];
 
+    const newToken = generateReconnectToken();
     internal.state.players.push({
       id: playerId,
       displayName,
@@ -135,79 +238,191 @@ export class RoomManager {
       disconnectedAt: null,
     });
     internal.socketByPlayerId.set(playerId, socketId);
+    internal.reconnectTokenByPlayerId.set(playerId, newToken);
     this.socketToRoom.set(socketId, { code, playerId });
-    return { ok: true, room: internal.state, reconnected: false };
+
+    return {
+      ok: true,
+      room: snapshotState(internal),
+      reconnectToken: newToken,
+      reconnected: false,
+      restoreState: null,
+    };
+  }
+
+  private assertMember(
+    socketId: string,
+    rawCode: string,
+    playerId: string
+  ): { ok: true; internal: InternalRoom } | { ok: false; error: string } {
+    const code = rawCode.toUpperCase();
+    const ref = this.socketToRoom.get(socketId);
+    if (!ref || ref.code !== code || ref.playerId !== playerId) {
+      return { ok: false, error: "Not authorized for this room" };
+    }
+    const internal = this.rooms.get(code);
+    if (!internal) return { ok: false, error: "Room not found" };
+    return { ok: true, internal };
   }
 
   updateSettings(
+    socketId: string,
     code: string,
     playerId: string,
     partial: Partial<RaceLobbySettings>
   ): { ok: true; room: RaceRoomState } | { ok: false; error: string } {
-    const internal = this.rooms.get(code.toUpperCase());
-    if (!internal) return { ok: false, error: "Room not found" };
-    if (internal.state.hostId !== playerId) {
+    const auth = this.assertMember(socketId, code, playerId);
+    if (!auth.ok) return auth;
+    if (auth.internal.state.hostId !== playerId) {
       return { ok: false, error: "Only the room host can change race settings" };
     }
-    internal.state.settings = { ...internal.state.settings, ...partial };
-    return { ok: true, room: internal.state };
+    if (auth.internal.state.status !== "LOBBY") {
+      return { ok: false, error: "Cannot change settings while racing" };
+    }
+    auth.internal.state.settings = { ...auth.internal.state.settings, ...partial };
+    return { ok: true, room: snapshotState(auth.internal) };
   }
 
-  setPlayerColor(code: string, playerId: string, color: string): RaceRoomState | null {
-    const internal = this.rooms.get(code.toUpperCase());
-    if (!internal) return null;
-    const player = internal.state.players.find((p) => p.id === playerId);
-    if (!player) return null;
+  setPlayerColor(
+    socketId: string,
+    code: string,
+    playerId: string,
+    color: string
+  ): { ok: true; room: RaceRoomState } | { ok: false; error: string } {
+    const auth = this.assertMember(socketId, code, playerId);
+    if (!auth.ok) return auth;
+    const player = auth.internal.state.players.find((p) => p.id === playerId);
+    if (!player) return { ok: false, error: "Player not found" };
     player.color = color;
-    return internal.state;
+    return { ok: true, room: snapshotState(auth.internal) };
   }
 
-  setPlayerReady(code: string, playerId: string, ready: boolean): RaceRoomState | null {
-    const internal = this.rooms.get(code.toUpperCase());
-    if (!internal) return null;
-    const player = internal.state.players.find((p) => p.id === playerId);
-    if (!player) return null;
+  setPlayerReady(
+    socketId: string,
+    code: string,
+    playerId: string,
+    ready: boolean
+  ): { ok: true; room: RaceRoomState } | { ok: false; error: string } {
+    const auth = this.assertMember(socketId, code, playerId);
+    if (!auth.ok) return auth;
+    const player = auth.internal.state.players.find((p) => p.id === playerId);
+    if (!player) return { ok: false, error: "Player not found" };
     player.ready = ready;
-    return internal.state;
+    return { ok: true, room: snapshotState(auth.internal) };
   }
 
   startRace(
+    socketId: string,
     code: string,
     playerId: string
   ): { ok: true; room: RaceRoomState } | { ok: false; error: string } {
-    const internal = this.rooms.get(code.toUpperCase());
-    if (!internal) return { ok: false, error: "Room not found" };
+    const auth = this.assertMember(socketId, code, playerId);
+    if (!auth.ok) return auth;
+    const { internal } = auth;
+
     if (internal.state.hostId !== playerId) {
-      return { ok: false, error: "Only the host can start the Grand Prix" };
+      return { ok: false, error: "Only the host can start the race" };
     }
 
     internal.state.players.forEach((p, idx) => {
       p.gridSlot = idx;
     });
+
     const now = Date.now();
+    const lightsOutAt = now + 4600;
     internal.state.status = "RACING";
     internal.state.raceSeed = Math.floor(Math.random() * 999_999) + 1;
-    internal.state.lightsOutAt = now + 4600;
-    internal.state.serverTime = now;
-    internal.state.lightsOutAt = Date.now() + 4600;
+    internal.state.lightsOutAt = lightsOutAt;
     internal.lastSnapshotByPlayer.clear();
-    return { ok: true, room: internal.state };
+    internal.ledgerByPlayer.clear();
+
+    for (const p of internal.state.players) {
+      internal.ledgerByPlayer.set(p.id, {
+        verifiedLaps: 0,
+        bestVerifiedLapMs: null,
+        verifiedPitStops: 0,
+        lastLapAt: lightsOutAt,
+        lastPitAt: 0,
+      });
+    }
+
+    return { ok: true, room: snapshotState(internal) };
   }
 
   returnToLobby(
+    socketId: string,
     code: string,
     playerId: string
   ): { ok: true; room: RaceRoomState } | { ok: false; error: string } {
-    const internal = this.rooms.get(code.toUpperCase());
-    if (!internal) return { ok: false, error: "Room not found" };
+    const auth = this.assertMember(socketId, code, playerId);
+    if (!auth.ok) return auth;
+    const { internal } = auth;
+
     if (internal.state.hostId !== playerId) {
       return { ok: false, error: "Only the host can return to lobby" };
     }
+
     internal.state.status = "LOBBY";
     internal.state.raceSeed = null;
     internal.state.lightsOutAt = null;
     internal.lastSnapshotByPlayer.clear();
-    return { ok: true, room: internal.state };
+    internal.ledgerByPlayer.clear();
+    return { ok: true, room: snapshotState(internal) };
+  }
+
+  recordLapComplete(
+    socketId: string,
+    report: LapCompleteReport
+  ): { ok: true } | { ok: false; error: string } {
+    const ctx = this.getSocketContext(socketId);
+    if (!ctx || ctx.internal.state.status !== "RACING") {
+      return { ok: false, error: "Race not active" };
+    }
+
+    const ledger = ctx.internal.ledgerByPlayer.get(ctx.player.id);
+    if (!ledger) return { ok: false, error: "No race ledger" };
+
+    const check = validateLapReport(
+      ctx.internal.state.settings.trackId,
+      report,
+      ledger.verifiedLaps + 1,
+      ledger.lastLapAt
+    );
+    if (!check.ok) return check;
+
+    ledger.verifiedLaps = report.lap;
+    ledger.lastLapAt = Date.now();
+    if (
+      !report.invalidated &&
+      (ledger.bestVerifiedLapMs === null || report.lapTimeMs < ledger.bestVerifiedLapMs)
+    ) {
+      ledger.bestVerifiedLapMs = report.lapTimeMs;
+    }
+    return { ok: true };
+  }
+
+  recordPitComplete(
+    socketId: string,
+    report: PitCompleteReport
+  ): { ok: true } | { ok: false; error: string } {
+    const ctx = this.getSocketContext(socketId);
+    if (!ctx || ctx.internal.state.status !== "RACING") {
+      return { ok: false, error: "Race not active" };
+    }
+
+    const ledger = ctx.internal.ledgerByPlayer.get(ctx.player.id);
+    if (!ledger) return { ok: false, error: "No race ledger" };
+
+    const check = validatePitReport(report, ledger.lastPitAt);
+    if (!check.ok) return check;
+
+    ledger.verifiedPitStops += 1;
+    ledger.lastPitAt = Date.now();
+    return { ok: true };
+  }
+
+  getVerifiedPitStops(code: string, playerId: string): number {
+    return this.rooms.get(code.toUpperCase())?.ledgerByPlayer.get(playerId)?.verifiedPitStops ?? 0;
   }
 
   getPlayerSocketId(code: string, playerId: string): string | null {
@@ -246,6 +461,9 @@ export class RoomManager {
       internal.disconnectTimers.delete(ref.playerId);
       internal.state.players = internal.state.players.filter((p) => p.id !== ref.playerId);
       internal.socketByPlayerId.delete(ref.playerId);
+      internal.reconnectTokenByPlayerId.delete(ref.playerId);
+      internal.lastSnapshotByPlayer.delete(ref.playerId);
+      internal.ledgerByPlayer.delete(ref.playerId);
 
       if (internal.state.players.length === 0) {
         this.rooms.delete(ref.code);
@@ -254,15 +472,23 @@ export class RoomManager {
         if (internal.state.hostId === ref.playerId) {
           internal.state.hostId = internal.state.players[0].id;
         }
-        onExpired(ref.code, internal.state, player.displayName);
+        onExpired(ref.code, snapshotState(internal), player.displayName);
       }
     }, NETWORK.RECONNECT_WINDOW_MS);
 
     internal.disconnectTimers.set(ref.playerId, timer);
-    return { code: ref.code, room: internal.state, playerName: player.displayName };
+    return { code: ref.code, room: snapshotState(internal), playerName: player.displayName };
   }
 
   getRoomCount(): number {
     return this.rooms.size;
+  }
+
+  getActivePlayerCount(): number {
+    let total = 0;
+    for (const r of this.rooms.values()) {
+      total += r.state.players.filter((p) => p.connected).length;
+    }
+    return total;
   }
 }

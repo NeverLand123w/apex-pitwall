@@ -1,12 +1,20 @@
+// packages/shared/src/socketEvents.ts
 import type {
   CarNetSnapshot,
+  LapCompleteReport,
+  PitCompleteReport,
   RaceLobbySettings,
   RaceRoomState,
   RemoteCarBroadcast,
 } from "./types";
 
 export type RoomAck =
-  | { ok: true; room: RaceRoomState }
+  | {
+      ok: true;
+      room: RaceRoomState;
+      reconnectToken: string;
+      restoreState?: CarNetSnapshot | null;
+    }
   | { ok: false; error: string };
 
 export type SimpleAck = { ok: true } | { ok: false; error: string };
@@ -26,7 +34,12 @@ export interface ClientToServerEvents {
     cb: (res: RoomAck) => void
   ) => void;
   "room:join": (
-    payload: { code: string; displayName: string; playerId: string },
+    payload: {
+      code: string;
+      displayName: string;
+      playerId: string;
+      reconnectToken?: string;
+    },
     cb: (res: RoomAck) => void
   ) => void;
   "room:updateSettings": (
@@ -52,6 +65,14 @@ export interface ClientToServerEvents {
   "race:update": (snapshot: CarNetSnapshot) => void;
   "race:aiUpdate": (aiCars: RemoteCarBroadcast[]) => void;
   "race:hit": (hit: CarHitPayload) => void;
+  "race:lapComplete": (
+    report: LapCompleteReport,
+    cb?: (res: SimpleAck) => void
+  ) => void;
+  "race:pitComplete": (
+    report: PitCompleteReport,
+    cb?: (res: SimpleAck) => void
+  ) => void;
 }
 
 export interface ServerToClientEvents {

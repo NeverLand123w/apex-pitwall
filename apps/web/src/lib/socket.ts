@@ -1,3 +1,4 @@
+// apps/web/src/lib/socket.ts
 import { io, type Socket } from "socket.io-client";
 import type { ClientToServerEvents, ServerToClientEvents } from "@apex/shared";
 
@@ -12,12 +13,14 @@ export function getSocket(): ApexSocket {
     socketInstance = io(SERVER_URL, {
       transports: ["websocket"],
       autoConnect: true,
+      reconnection: true,
+      reconnectionAttempts: 12,
+      reconnectionDelay: 600,
     });
   }
   return socketInstance;
 }
 
-/** Per-tab stable player ID so two local tabs act as Driver + Engineer, and F5 reconnects */
 export function getTabPlayerId(): string {
   if (typeof window === "undefined") return "ssr-temp";
   const key = "apex_pitwall_player_id";
@@ -37,4 +40,19 @@ export function getStoredDisplayName(): string {
 export function setStoredDisplayName(name: string): void {
   if (typeof window === "undefined") return;
   sessionStorage.setItem("apex_pitwall_name", name);
+}
+
+export function getReconnectToken(code: string): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  return sessionStorage.getItem(`apex_pitwall_token_${code.toUpperCase()}`) ?? undefined;
+}
+
+export function setReconnectToken(code: string, token: string): void {
+  if (typeof window === "undefined") return;
+  sessionStorage.setItem(`apex_pitwall_token_${code.toUpperCase()}`, token);
+}
+
+export function clearReconnectToken(code: string): void {
+  if (typeof window === "undefined") return;
+  sessionStorage.removeItem(`apex_pitwall_token_${code.toUpperCase()}`);
 }
