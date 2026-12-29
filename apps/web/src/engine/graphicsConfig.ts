@@ -1,3 +1,4 @@
+// apps/web/src/engine/graphicsConfig.ts
 import type { GraphicsPreset } from "@apex/shared";
 
 export interface GraphicsPresetConfig {
@@ -42,11 +43,20 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsPresetConfig> = {
 
 const STORAGE_KEY = "apex_pitwall_graphics_preset";
 
+export function isTouchPrimaryDevice(): boolean {
+  if (typeof window === "undefined") return false;
+  return (
+    window.matchMedia("(pointer: coarse)").matches ||
+    "ontouchstart" in window ||
+    navigator.maxTouchPoints > 0
+  );
+}
+
 export function getSavedGraphicsPreset(): GraphicsPreset {
   if (typeof window === "undefined") return "MEDIUM";
   const saved = localStorage.getItem(STORAGE_KEY);
   if (saved === "LOW" || saved === "MEDIUM" || saved === "HIGH") return saved;
-  return "MEDIUM";
+  return isTouchPrimaryDevice() ? "LOW" : "MEDIUM";
 }
 
 export function saveGraphicsPreset(preset: GraphicsPreset): void {

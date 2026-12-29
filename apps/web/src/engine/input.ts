@@ -11,6 +11,14 @@ export interface KeyBindings {
   pause: string[];
 }
 
+export interface TouchControlState {
+  throttle: boolean;
+  brake: boolean;
+  steerLeft: boolean;
+  steerRight: boolean;
+  ersBoost: boolean;
+}
+
 export const DEFAULT_KEY_BINDINGS: KeyBindings = {
   throttle: ["KeyW", "ArrowUp"],
   brake: ["KeyS", "ArrowDown"],
@@ -33,13 +41,19 @@ function applyDeadzoneCurve(raw: number, deadzone = 0.12): number {
   const abs = Math.abs(raw);
   if (abs <= deadzone) return 0;
   const norm = (abs - deadzone) / (1 - deadzone);
-  // Subtle quadratic curve gives finer precision near center on analog sticks
   const shaped = Math.pow(Math.min(1, norm), 1.45);
   return Math.sign(raw) * shaped;
 }
 
 export class InputManager {
   private pressed = new Set<string>();
+  private touch: TouchControlState = {
+    throttle: false,
+    brake: false,
+    steerLeft: false,
+    steerRight: false,
+    ersBoost: false,
+  };
   private bindings: KeyBindings;
   private onPausePressed?: () => void;
   private onPitTogglePressed?: () => void;
@@ -65,6 +79,20 @@ export class InputManager {
     this.bindings = { ...this.bindings, ...next };
   }
 
+  setTouchState(partial: Partial<TouchControlState>): void {
+    this.touch = { ...this.touch, ...partial };
+  }
+
+  resetTouch(): void {
+    this.touch = {
+      throttle: false,
+      brake: false,
+      steerLeft: false,
+      steerRight: false,
+      ersBoost: false,
+    };
+  }
+
   isGamepadConnected(): boolean {
     return this.gamepadConnected;
   }
@@ -85,14 +113,15 @@ export class InputManager {
     window.removeEventListener("gamepadconnected", this.handleGamepadStatus);
     window.removeEventListener("gamepaddisconnected", this.handleGamepadStatus);
     this.pressed.clear();
+    this.resetTouch();
   }
 
   getInput(): DriverInput {
-    const kbThrottle = this.isAnyPressed(this.bindings.throttle);
-    const kbBrake = this.isAnyPressed(this.bindings.brake);
-    const kbLeft = this.isAnyPressed(this.bindings.steerLeft);
-    const kbRight = this.isAnyPressed(this.bindings.steerRight);
-    const kbErs = this.isAnyPressed(this.bindings.ersBoost);
+    const kbThrottle = this.isAnyPressed(this.bindings.throttle) || this.touch.throttle;
+    const kbBrake = this.isAnyPressed(this.bindings.brake) || this.touch.brake;
+    const kbLeft = this.isAnyPressed(this.bindings.steerLeft) || this.touch.steerLeft;
+    const kbRight = this.isAnyPressed(this.bindings.steerRight) || this.touch.steerRight;
+    const kbErs = this.isAnyPressed(this.bindings.ersBoost) || this.touch.ersBoost;
     const kbPit = this.isAnyPressed(this.bindings.pitRequest);
 
     const gp = this.pollGamepad();
@@ -143,8 +172,6 @@ export class InputManager {
     this.gamepadConnected = pad !== null;
     if (!pad) return null;
 
-    // Standard Gamepad layout: Axis 0 = Left Stick X, Button 7 = RT, Button 6 = LT,
-    // Button 0/2 = A/X (ERS), Button 3 = Y (Camera), Button 9 = Start (Pause)
     const steer = applyDeadzoneCurve(pad.axes[0] ?? 0, 0.12);
     const rt = pad.buttons[7]?.value ?? 0;
     const lt = pad.buttons[6]?.value ?? 0;
@@ -206,5 +233,6 @@ export class InputManager {
 
   private handleBlur = (): void => {
     this.pressed.clear();
+    this.resetTouch();
   };
 }

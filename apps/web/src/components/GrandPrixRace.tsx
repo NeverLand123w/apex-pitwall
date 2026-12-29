@@ -1,7 +1,7 @@
 // apps/web/src/components/GrandPrixRace.tsx
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   SIMULATION,
   type CarHitPayload,
@@ -20,7 +20,7 @@ import {
   type TrackId,
 } from "@/engine/tracks/circuits";
 import { GameLoop } from "@/engine/gameLoop";
-import { InputManager } from "@/engine/input";
+import { InputManager, type TouchControlState } from "@/engine/input";
 import {
   RaceRenderer3D,
   type CameraMode,
@@ -39,10 +39,15 @@ import { detectSurface } from "@/engine/surface";
 import { WeatherSystem } from "@/engine/weather";
 import { GhostPlayer, GhostRecorder } from "@/engine/ghostRecorder";
 import { HudStore } from "@/engine/hudStore";
-import { getSavedGraphicsPreset, saveGraphicsPreset } from "@/engine/graphicsConfig";
+import {
+  getSavedGraphicsPreset,
+  isTouchPrimaryDevice,
+  saveGraphicsPreset,
+} from "@/engine/graphicsConfig";
 import { trackFunnel } from "@/lib/analytics";
 import { RaceHudLayer } from "@/components/RaceHud";
 import { RaceModals } from "@/components/RaceModals";
+import { TouchControls } from "@/components/TouchControls";
 import type { MinimapMode } from "@/components/AssettoMinimap";
 import type { ProximityBlip } from "@/components/ProximityArrows";
 
@@ -115,6 +120,7 @@ export function GrandPrixRace({
 }: GrandPrixRaceProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const loopRef = useRef<GameLoop | null>(null);
+  const inputRef = useRef<InputManager | null>(null);
   const rendererRef = useRef<RaceRenderer3D | null>(null);
   const physicsRef = useRef<CarPhysics | null>(null);
   const rcRef = useRef<RaceControlController | null>(null);
@@ -151,9 +157,8 @@ export function GrandPrixRace({
   const [cameraMode, setCameraMode] = useState<CameraMode>("CHASE");
   const [racingLineOn, setRacingLineOn] = useState(true);
   const [minimapMode, setMinimapMode] = useState<MinimapMode>("FOLLOW");
-  const [graphicsPreset, setGraphicsPresetState] = useState<GraphicsPreset>(() =>
-    getSavedGraphicsPreset()
-  );
+  const [touchControlsOn, setTouchControlsOn] = useState(false);
+  const [graphicsPreset, setGraphicsPresetState] = useState<GraphicsPreset>("MEDIUM");
   const [assists, setAssists] = useState<DrivingAssists>({
     steeringAssist: true,
     tractionControl: true,
@@ -173,6 +178,20 @@ export function GrandPrixRace({
     () => getPitBoxForSlot(minimapTrack, gridSlot),
     [minimapTrack, gridSlot]
   );
+
+  // Detect touch device & compact screen on client mount
+  useEffect(() => {
+    const touch = isTouchPrimaryDevice();
+    setTouchControlsOn(touch);
+    setGraphicsPresetState(getSavedGraphicsPreset());
+    if (touch || window.innerWidth < 768) {
+      setMinimapMode("HIDDEN");
+    }
+  }, []);
+
+  const handleTouchChange = useCallback((partial: Partial<TouchControlState>) => {
+    inputRef.current?.setTouchState(partial);
+  }, []);
 
   const cycleMinimapMode = () =>
     setMinimapMode((m) => (m === "FOLLOW" ? "FULL" : m === "FULL" ? "HIDDEN" : "FOLLOW"));
@@ -362,8 +381,13 @@ export function GrandPrixRace({
       }
     });
 
-    const handleResize = () => renderer3d.resize(window.innerWidth, window.innerHeight);
+    const handleResize = () => {
+      const w = container.clientWidth || window.innerWidth;
+      const h = container.clientHeight || window.innerHeight;
+      renderer3d.resize(w, h);
+    };
     window.addEventListener("resize", handleResize);
+    window.addEventListener("orientationchange", handleResize);
 
     const unlockAudio = () => audio.unlock();
     window.addEventListener("keydown", unlockAudio, { once: true });
@@ -396,6 +420,7 @@ export function GrandPrixRace({
       onCameraPressed: () => setCameraMode(renderer3d.toggleCameraMode()),
     });
     input.attach();
+    inputRef.current = input;
 
     let hudTick = 0;
     let netTick = 0;
@@ -598,7 +623,7 @@ export function GrandPrixRace({
                 rivals.deploySafetyCar("BARRIER IMPACT", surf.nearestSampleIndex);
                 showStewardMessage(
                   "HEAVY WALL IMPACT — SAFETY CAR DEPLOYED",
-                  `Wing +${physics.lastImpact.damageAdded}% • Click Tow if crippled!`,
+                  `Wing +${physics.lastImpact.damageAdded}% • Tap Tow if crippled!`,
                   "red"
                 );
               }
@@ -1073,9 +1098,11 @@ export function GrandPrixRace({
     return () => {
       loop.stop();
       input.detach();
+      inputRef.current = null;
       audio.dispose();
       hudStore.setSnapshot(null);
       window.removeEventListener("resize", handleResize);
+      window.removeEventListener("orientationchange", handleResize);
       window.removeEventListener("keydown", handleKeys);
       window.removeEventListener("keydown", unlockAudio);
       window.removeEventListener("pointerdown", unlockAudio);
@@ -1176,12 +1203,16 @@ export function GrandPrixRace({
     }
   };
 
+  const toggleMute = () => audioRef.current && setMuted(audioRef.current.toggleMute());
+  const toggleLine = () =>
+    rendererRef.current && setRacingLineOn(rendererRef.current.toggleRacingLine());
+
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-zinc-950 select-none">
+    <div className="relative h-[100dvh] w-[100dvw] overflow-hidden bg-zinc-950 touch-none select-none">
       <div ref={containerRef} className="h-full w-full" />
 
       {loadProgress < 1 && (
-        <div className="pointer-events-none fixed bottom-20 right-4 z-30 w-64 rounded-md bg-[#12161c]/90 px-3.5 py-2.5 font-mono text-xs ring-1 ring-white/15">
+        <div className="pointer-events-none fixed bottom-24 right-3 z-30 w-56 rounded-md bg-[#12161c]/90 px-3 py-2 font-mono text-xs ring-1 ring-white/15 md:bottom-20 md:right-4 md:w-64">
           <div className="flex justify-between text-[11px] text-zinc-300">
             <span className="truncate">{loadLabel}</span>
             <span className="font-bold text-emerald-400">{Math.round(loadProgress * 100)}%</span>
@@ -1238,13 +1269,19 @@ export function GrandPrixRace({
         graphicsPreset={graphicsPreset}
         paused={paused}
         multiplayer={isMultiplayer}
-        onMute={() => audioRef.current && setMuted(audioRef.current.toggleMute())}
+        isTouchDevice={touchControlsOn}
+        onMute={toggleMute}
         onCamera={() => rendererRef.current && setCameraMode(rendererRef.current.toggleCameraMode())}
-        onLine={() => rendererRef.current && setRacingLineOn(rendererRef.current.toggleRacingLine())}
+        onLine={toggleLine}
         onCycleMinimap={cycleMinimapMode}
         onCycleGraphics={cycleGraphicsPreset}
         onMenu={handleToggleMenu}
         onTow={handleTowToGarage}
+      />
+
+      <TouchControls
+        visible={touchControlsOn && !paused && !pitMenuOpen && !pitServicing}
+        onChange={handleTouchChange}
       />
 
       <RaceModals
@@ -1254,6 +1291,9 @@ export function GrandPrixRace({
         isMultiplayer={isMultiplayer}
         isDaily={isDaily}
         paused={paused}
+        muted={muted}
+        racingLineOn={racingLineOn}
+        touchControlsOn={touchControlsOn}
         pitMenuOpen={pitMenuOpen}
         pitTyreChoice={pitTyreChoice}
         pitDoRefuel={pitDoRefuel}
@@ -1270,6 +1310,9 @@ export function GrandPrixRace({
         onConfirmPitStop={handleConfirmPitStop}
         onToggleAssist={handleToggleAssist}
         onSetGraphicsPreset={applyGraphicsPreset}
+        onToggleMute={toggleMute}
+        onToggleRacingLine={toggleLine}
+        onToggleTouchControls={() => setTouchControlsOn((prev) => !prev)}
         onResume={handleToggleMenu}
         onRestart={handleRestart}
         onTowToGarage={handleTowToGarage}

@@ -1,3 +1,4 @@
+// apps/web/src/components/RaceModals.tsx
 "use client";
 
 import { useMemo, useState } from "react";
@@ -16,12 +17,12 @@ const TYRE_CHOICES: {
   desc: string;
   border: string;
 }[] = [
-  { id: "KEEP", label: "KEEP CURRENT", desc: "+0.0s • Skip tyre change", border: "border-zinc-500 text-zinc-200" },
-  { id: "SOFT", label: "SOFT", desc: "+2.2s • Fastest (2-3 Laps)", border: "border-red-500 text-red-300" },
-  { id: "MEDIUM", label: "MEDIUM", desc: "+2.2s • Balanced (4-5 Laps)", border: "border-amber-400 text-amber-300" },
-  { id: "HARD", label: "HARD", desc: "+2.2s • Endurance (No-Stop)", border: "border-zinc-200 text-zinc-100" },
-  { id: "WET", label: "WET", desc: "+2.2s • Rain & Standing Water", border: "border-sky-400 text-sky-300" },
-];
+    { id: "KEEP", label: "KEEP CURRENT", desc: "+0.0s • Skip tyre change", border: "border-zinc-500 text-zinc-200" },
+    { id: "SOFT", label: "SOFT", desc: "+2.2s • Fastest (2-3 Laps)", border: "border-red-500 text-red-300" },
+    { id: "MEDIUM", label: "MEDIUM", desc: "+2.2s • Balanced (4-5 Laps)", border: "border-amber-400 text-amber-300" },
+    { id: "HARD", label: "HARD", desc: "+2.2s • Endurance (No-Stop)", border: "border-zinc-200 text-zinc-100" },
+    { id: "WET", label: "WET", desc: "+2.2s • Rain & Standing Water", border: "border-sky-400 text-sky-300" },
+  ];
 
 interface RaceModalsProps {
   store: HudStore;
@@ -30,6 +31,9 @@ interface RaceModalsProps {
   isMultiplayer: boolean;
   isDaily?: boolean;
   paused: boolean;
+  muted: boolean;
+  racingLineOn: boolean;
+  touchControlsOn: boolean;
   pitMenuOpen: boolean;
   pitTyreChoice: TyreCompound | "KEEP";
   pitDoRefuel: boolean;
@@ -46,6 +50,9 @@ interface RaceModalsProps {
   onConfirmPitStop: (totalSec: number) => void;
   onToggleAssist: (key: keyof DrivingAssists) => void;
   onSetGraphicsPreset: (p: GraphicsPreset) => void;
+  onToggleMute: () => void;
+  onToggleRacingLine: () => void;
+  onToggleTouchControls: () => void;
   onResume: () => void;
   onRestart: () => void;
   onTowToGarage: () => void;
@@ -115,7 +122,7 @@ export function RaceModals(p: RaceModalsProps) {
     <>
       {p.pitServicing && (
         <div
-          className={`pointer-events-none absolute top-24 left-1/2 z-40 w-80 -translate-x-1/2 rounded border border-white/10 bg-[#12161c]/95 px-6 py-3 text-center ${face.className} shadow-2xl`}
+          className={`pointer-events-none absolute top-20 left-1/2 z-40 w-72 max-w-[90vw] -translate-x-1/2 rounded border border-white/10 bg-[#12161c]/95 px-5 py-3 text-center ${face.className} shadow-2xl md:top-24 md:w-80`}
         >
           <div className="text-sm font-bold text-amber-300">
             {p.pitServiceLabel} — {p.pitRemainingSec.toFixed(1)}s
@@ -132,26 +139,26 @@ export function RaceModals(p: RaceModalsProps) {
       )}
 
       {p.pitMenuOpen && (
-        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-xs">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-3 backdrop-blur-xs">
           <div
-            className={`w-full max-w-lg rounded-md border border-white/10 bg-[#12161c] p-6 ${face.className} text-zinc-100 shadow-2xl`}
+            className={`max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-md border border-white/10 bg-[#12161c] p-4 sm:p-6 ${face.className} text-zinc-100 shadow-2xl`}
           >
             <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
               <div>
                 <div className="text-[10px] font-bold uppercase text-amber-400">
                   Pit Box Strategy Menu
                 </div>
-                <h2 className="text-xl font-bold text-white">CONFIGURE PIT SERVICE</h2>
+                <h2 className="text-lg font-bold text-white sm:text-xl">CONFIGURE PIT SERVICE</h2>
               </div>
               <div className="text-right">
-                <div className="text-[10px] text-zinc-400">EST. STOP TIME</div>
-                <div className="text-2xl font-bold text-emerald-400">
+                <div className="text-[10px] text-zinc-400">EST. STOP</div>
+                <div className="text-xl font-bold text-emerald-400 sm:text-2xl">
                   {pitEstimate.totalSec.toFixed(1)}s
                 </div>
               </div>
             </div>
 
-            <div className="mt-4">
+            <div className="mt-3.5">
               <div className="flex justify-between text-[11px] font-bold text-zinc-400">
                 <span>1. TYRES (CURRENT: {hud.compound})</span>
                 <span className="text-amber-300">+{pitEstimate.tyreSec.toFixed(1)}s</span>
@@ -161,11 +168,10 @@ export function RaceModals(p: RaceModalsProps) {
                   <button
                     key={c.id}
                     onClick={() => p.onChangePitTyre(c.id)}
-                    className={`rounded border-2 px-2.5 py-2 text-left transition ${
-                      p.pitTyreChoice === c.id
+                    className={`rounded border-2 px-2.5 py-2 text-left transition ${p.pitTyreChoice === c.id
                         ? `${c.border} bg-zinc-800`
                         : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700"
-                    }`}
+                      }`}
                   >
                     <div className="text-xs font-bold">{c.label}</div>
                     <div className="mt-0.5 text-[9px] text-zinc-400">{c.desc}</div>
@@ -174,8 +180,8 @@ export function RaceModals(p: RaceModalsProps) {
               </div>
             </div>
 
-            <div className="mt-4 space-y-2 border-t border-zinc-800 pt-4">
-              <label className="flex cursor-pointer items-center justify-between rounded border border-zinc-800 bg-zinc-950 px-4 py-3 hover:border-zinc-700">
+            <div className="mt-3.5 space-y-2 border-t border-zinc-800 pt-3.5">
+              <label className="flex cursor-pointer items-center justify-between rounded border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 hover:border-zinc-700">
                 <div className="flex items-center gap-3">
                   <input
                     type="checkbox"
@@ -195,7 +201,7 @@ export function RaceModals(p: RaceModalsProps) {
                 </span>
               </label>
 
-              <label className="flex cursor-pointer items-center justify-between rounded border border-zinc-800 bg-zinc-950 px-4 py-3 hover:border-zinc-700">
+              <label className="flex cursor-pointer items-center justify-between rounded border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 hover:border-zinc-700">
                 <div className="flex items-center gap-3">
                   <input
                     type="checkbox"
@@ -220,7 +226,7 @@ export function RaceModals(p: RaceModalsProps) {
 
             <button
               onClick={() => p.onConfirmPitStop(pitEstimate.totalSec)}
-              className="mt-5 w-full rounded bg-emerald-500 py-3.5 text-sm font-bold text-zinc-950 hover:bg-emerald-400"
+              className="mt-4 w-full rounded bg-emerald-500 py-3 text-sm font-bold text-zinc-950 hover:bg-emerald-400"
             >
               CONFIRM SERVICE ({pitEstimate.totalSec.toFixed(1)}s STOP)
             </button>
@@ -229,18 +235,18 @@ export function RaceModals(p: RaceModalsProps) {
       )}
 
       {hud.retiredDNF && (
-        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm">
           <div
-            className={`w-full max-w-md rounded-md border border-red-500/60 bg-[#12161c] p-6 text-center ${face.className}`}
+            className={`max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-md border border-red-500/60 bg-[#12161c] p-5 text-center sm:p-6 ${face.className}`}
           >
             <p className="text-xs font-bold uppercase text-red-500">Race Control • Car Wrecked</p>
-            <h2 className="mt-1 text-3xl font-bold text-white">TERMINAL DAMAGE</h2>
+            <h2 className="mt-1 text-2xl font-bold text-white sm:text-3xl">TERMINAL DAMAGE</h2>
             <p className="mt-2 text-xs text-zinc-400">
               Chassis reached 100% damage. Tow back to the garage for a 5.5s rebuild and rejoin!
             </p>
             <button
               onClick={p.onTowToGarage}
-              className="mt-5 w-full rounded bg-amber-400 py-3.5 text-sm font-bold text-zinc-950 hover:bg-amber-300"
+              className="mt-4 w-full rounded bg-amber-400 py-3 text-sm font-bold text-zinc-950 hover:bg-amber-300"
             >
               RETURN TO GARAGE (TOW TO PITS • 5.5s)
             </button>
@@ -267,27 +273,26 @@ export function RaceModals(p: RaceModalsProps) {
       )}
 
       {p.paused && !rc.finished && !hud.retiredDNF && (
-        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/65 backdrop-blur-xs">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-3 backdrop-blur-xs">
           <div
-            className={`w-full max-w-md rounded-md border border-zinc-700 bg-[#12161c] p-6 ${face.className} text-zinc-100`}
+            className={`max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-md border border-zinc-700 bg-[#12161c] p-4 sm:p-6 ${face.className} text-zinc-100`}
           >
             <h2 className="text-center text-xl font-bold text-white">
               {p.isMultiplayer ? "ONLINE RACE MENU (LIVE)" : "RACE PAUSED"}
             </h2>
             <p className="mt-1 text-center text-[11px] text-zinc-400">
-              WASD / Gamepad: Drive • Space/A: ERS • C/Y: Cam • L: Line • N: Map • M: Audio
+              Touch / WASD / Gamepad: Drive • ERS: Boost • Pit: Stop in Yellow Box
             </p>
 
-            <div className="mt-4 space-y-2 rounded border border-zinc-800 bg-zinc-950 p-3 text-xs">
+            <div className="mt-3.5 space-y-2 rounded border border-zinc-800 bg-zinc-950 p-3 text-xs">
               <div className="flex items-center justify-between">
-                <span className="text-zinc-300">Steering Assist (Smooth Keyboard)</span>
+                <span className="text-zinc-300">Steering Assist</span>
                 <button
                   onClick={() => p.onToggleAssist("steeringAssist")}
-                  className={`rounded px-2.5 py-1 font-bold ${
-                    p.assists.steeringAssist
+                  className={`rounded px-2.5 py-1 font-bold ${p.assists.steeringAssist
                       ? "bg-emerald-500/20 text-emerald-300"
                       : "bg-zinc-800 text-zinc-400"
-                  }`}
+                    }`}
                 >
                   {p.assists.steeringAssist ? "ON" : "OFF"}
                 </button>
@@ -296,14 +301,46 @@ export function RaceModals(p: RaceModalsProps) {
                 <span className="text-zinc-300">Traction Control (TC)</span>
                 <button
                   onClick={() => p.onToggleAssist("tractionControl")}
-                  className={`rounded px-2.5 py-1 font-bold ${
-                    p.assists.tractionControl
+                  className={`rounded px-2.5 py-1 font-bold ${p.assists.tractionControl
                       ? "bg-emerald-500/20 text-emerald-300"
                       : "bg-zinc-800 text-zinc-400"
-                  }`}
+                    }`}
                 >
                   {p.assists.tractionControl ? "ON" : "OFF"}
                 </button>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">On-Screen Touch Pedals</span>
+                <button
+                  onClick={p.onToggleTouchControls}
+                  className={`rounded px-2.5 py-1 font-bold ${p.touchControlsOn
+                      ? "bg-sky-500/20 text-sky-300"
+                      : "bg-zinc-800 text-zinc-400"
+                    }`}
+                >
+                  {p.touchControlsOn ? "ON" : "OFF"}
+                </button>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Audio &amp; Braking Line</span>
+                <div className="flex gap-1.5">
+                  <button
+                    onClick={p.onToggleMute}
+                    className={`rounded px-2 py-1 text-[11px] font-bold ${!p.muted ? "bg-emerald-500/20 text-emerald-300" : "bg-zinc-800 text-zinc-400"
+                      }`}
+                  >
+                    {p.muted ? "Muted" : "Sound ON"}
+                  </button>
+                  <button
+                    onClick={p.onToggleRacingLine}
+                    className={`rounded px-2 py-1 text-[11px] font-bold ${p.racingLineOn
+                        ? "bg-emerald-500/20 text-emerald-300"
+                        : "bg-zinc-800 text-zinc-400"
+                      }`}
+                  >
+                    Line {p.racingLineOn ? "ON" : "OFF"}
+                  </button>
+                </div>
               </div>
               <div className="flex items-center justify-between pt-1">
                 <span className="text-zinc-300">Graphics Preset</span>
@@ -312,11 +349,10 @@ export function RaceModals(p: RaceModalsProps) {
                     <button
                       key={preset}
                       onClick={() => p.onSetGraphicsPreset(preset)}
-                      className={`rounded px-2 py-1 text-[11px] font-bold ${
-                        p.graphicsPreset === preset
+                      className={`rounded px-2 py-1 text-[11px] font-bold ${p.graphicsPreset === preset
                           ? "bg-sky-500 text-zinc-950"
                           : "bg-zinc-800 text-zinc-400 hover:text-white"
-                      }`}
+                        }`}
                     >
                       {preset}
                     </button>
@@ -325,13 +361,12 @@ export function RaceModals(p: RaceModalsProps) {
               </div>
             </div>
 
-            <div className="mt-3 max-h-40 space-y-1 overflow-y-auto rounded border border-zinc-800 bg-zinc-950 p-2 text-xs">
+            <div className="mt-3 max-h-36 space-y-1 overflow-y-auto rounded border border-zinc-800 bg-zinc-950 p-2 text-xs">
               {hud.standings.map((row) => (
                 <div
                   key={row.id}
-                  className={`flex items-center justify-between rounded px-2 py-1 ${
-                    row.isPlayer ? "bg-red-600/30 font-bold text-white" : "text-zinc-300"
-                  }`}
+                  className={`flex items-center justify-between rounded px-2 py-1 ${row.isPlayer ? "bg-red-600/30 font-bold text-white" : "text-zinc-300"
+                    }`}
                 >
                   <span className="flex items-center gap-2">
                     <span className="w-5 text-zinc-500">P{row.position}</span>
@@ -357,14 +392,14 @@ export function RaceModals(p: RaceModalsProps) {
             <div className="mt-2.5 flex justify-center gap-2">
               <button
                 onClick={p.onResume}
-                className="flex-1 rounded-lg bg-red-600 py-2 text-xs font-bold text-white hover:bg-red-500"
+                className="flex-1 rounded-lg bg-red-600 py-2.5 text-xs font-bold text-white hover:bg-red-500"
               >
-                Resume Driving
+                Resume
               </button>
               {!p.isMultiplayer && (
                 <button
                   onClick={p.onRestart}
-                  className="flex-1 rounded-lg border border-zinc-700 bg-zinc-800 py-2 text-xs font-bold text-zinc-200 hover:bg-zinc-700"
+                  className="flex-1 rounded-lg border border-zinc-700 bg-zinc-800 py-2.5 text-xs font-bold text-zinc-200 hover:bg-zinc-700"
                 >
                   Restart
                 </button>
@@ -372,9 +407,9 @@ export function RaceModals(p: RaceModalsProps) {
               {p.onExitToLobby && (
                 <button
                   onClick={p.onExitToLobby}
-                  className="flex-1 rounded-lg border border-zinc-700 bg-zinc-950 py-2 text-xs font-bold text-zinc-300 hover:bg-zinc-800"
+                  className="flex-1 rounded-lg border border-zinc-700 bg-zinc-950 py-2.5 text-xs font-bold text-zinc-300 hover:bg-zinc-800"
                 >
-                  {p.isMultiplayer ? "Lobby (Host)" : p.isDaily ? "Leaderboard" : "Tracks"}
+                  {p.isMultiplayer ? "Lobby" : p.isDaily ? "Board" : "Tracks"}
                 </button>
               )}
             </div>
@@ -383,19 +418,21 @@ export function RaceModals(p: RaceModalsProps) {
       )}
 
       {rc.finished && !hud.retiredDNF && (
-        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 backdrop-blur-sm">
           <div
-            className={`w-full max-w-2xl rounded-xl border border-white/15 bg-[#12161c] p-6 ${face.className} tabular-nums text-[#e8ecf1] shadow-2xl`}
+            className={`max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-xl border border-white/15 bg-[#12161c] p-4 sm:p-6 ${face.className} tabular-nums text-[#e8ecf1] shadow-2xl`}
           >
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
               <div>
                 <p className="text-xs font-bold uppercase tracking-widest text-[#2fbf71]">
-                  {p.isDaily ? "Daily Circuit Time Trial Complete" : "Official Race Control Classification"}
+                  {p.isDaily
+                    ? "Daily Circuit Time Trial Complete"
+                    : "Official Race Control Classification"}
                 </p>
-                <h2 className="text-3xl font-bold text-white">
+                <h2 className="text-2xl font-bold text-white sm:text-3xl">
                   {p.isDaily
                     ? `BEST LAP: ${formatLapTime(rc.bestLapMs)}`
-                    : `GRAND PRIX PODIUM • YOU FINISHED P${hud.position}`}
+                    : `GRAND PRIX PODIUM • P${hud.position}`}
                 </h2>
               </div>
               <div className="text-right">
@@ -407,25 +444,25 @@ export function RaceModals(p: RaceModalsProps) {
             </div>
 
             {!p.isDaily && (
-              <div className="mt-5 grid grid-cols-3 items-end gap-3 px-4">
+              <div className="mt-4 grid grid-cols-3 items-end gap-2 px-1 sm:gap-3 sm:px-4">
                 {[
-                  { idx: 1, medal: "2ND", height: "h-24", accent: "border-zinc-300 bg-zinc-400/15 text-zinc-200" },
-                  { idx: 0, medal: "1ST 🏆", height: "h-32", accent: "border-amber-400 bg-amber-400/20 text-amber-300" },
-                  { idx: 2, medal: "3RD", height: "h-20", accent: "border-orange-500 bg-orange-500/15 text-orange-300" },
+                  { idx: 1, medal: "2ND", height: "h-20 sm:h-24", accent: "border-zinc-300 bg-zinc-400/15 text-zinc-200" },
+                  { idx: 0, medal: "1ST 🏆", height: "h-24 sm:h-32", accent: "border-amber-400 bg-amber-400/20 text-amber-300" },
+                  { idx: 2, medal: "3RD", height: "h-16 sm:h-20", accent: "border-orange-500 bg-orange-500/15 text-orange-300" },
                 ].map((step) => {
                   const driver = hud.standings[step.idx];
                   if (!driver) return <div key={step.idx} />;
                   return (
                     <div key={step.idx} className="flex flex-col items-center">
-                      <div className="mb-1.5 flex items-center gap-1.5 text-sm font-bold text-white">
+                      <div className="mb-1 flex items-center gap-1 text-xs font-bold text-white sm:text-sm">
                         <span className="h-3 w-1.5" style={{ background: driver.color }} />
                         <span className="truncate">{driver.name}</span>
                       </div>
                       <div
                         className={`flex w-full flex-col items-center justify-center rounded-t-md border-t-4 ${step.height} ${step.accent}`}
                       >
-                        <div className="text-xl font-bold">{step.medal}</div>
-                        <div className="text-xs text-[#c3cad4]">
+                        <div className="text-base font-bold sm:text-xl">{step.medal}</div>
+                        <div className="text-[11px] text-[#c3cad4] sm:text-xs">
                           {driver.position === 1 ? "WINNER" : `+${driver.gapSec.toFixed(1)}s`}
                         </div>
                       </div>
@@ -435,7 +472,7 @@ export function RaceModals(p: RaceModalsProps) {
               </div>
             )}
 
-            <div className="mt-5 max-h-52 overflow-y-auto rounded-md border border-white/10 bg-[#0b0e12]">
+            <div className="mt-4 max-h-48 overflow-y-auto rounded-md border border-white/10 bg-[#0b0e12]">
               <div className="grid grid-cols-12 border-b border-white/10 px-3 py-1.5 text-[11px] font-bold uppercase text-[#8a94a3]">
                 <span className="col-span-2">Pos</span>
                 <span className="col-span-4">Driver</span>
@@ -448,12 +485,11 @@ export function RaceModals(p: RaceModalsProps) {
                 return (
                   <div
                     key={row.id}
-                    className={`grid grid-cols-12 items-center border-b border-white/5 px-3 py-1.5 text-sm ${
-                      row.isPlayer ? "bg-red-600/25 font-bold text-white" : "text-[#d4dce6]"
-                    }`}
+                    className={`grid grid-cols-12 items-center border-b border-white/5 px-3 py-1.5 text-xs sm:text-sm ${row.isPlayer ? "bg-red-600/25 font-bold text-white" : "text-[#d4dce6]"
+                      }`}
                   >
                     <span className="col-span-2 font-bold text-[#8a94a3]">P{row.position}</span>
-                    <span className="col-span-4 flex items-center gap-2 truncate">
+                    <span className="col-span-4 flex items-center gap-1.5 truncate">
                       <span className="h-3.5 w-1" style={{ background: row.color }} />
                       <span className="truncate">{row.name}</span>
                     </span>
@@ -461,7 +497,7 @@ export function RaceModals(p: RaceModalsProps) {
                       {row.pitStopsDone}
                     </span>
                     <span className="col-span-2 text-right text-xs text-[#8a94a3]">
-                      {row.position === 1 ? "WINNER" : `+${row.gapSec.toFixed(1)}s`}
+                      {row.position === 1 ? "WIN" : `+${row.gapSec.toFixed(1)}s`}
                     </span>
                     <span className="col-span-2 text-right font-bold text-[#2fbf71]">
                       {pts > 0 ? `+${pts}` : "—"}
@@ -478,8 +514,7 @@ export function RaceModals(p: RaceModalsProps) {
               </div>
             )}
 
-            {/* Viral Share Actions: Download PNG Podium Card + Copy Beat My Time */}
-            <div className="mt-4 grid grid-cols-2 gap-2.5">
+            <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
               <button
                 onClick={handleDownloadCard}
                 className="rounded border border-sky-400/50 bg-sky-500/15 py-2.5 text-xs font-bold text-sky-300 hover:bg-sky-500/25"
@@ -490,7 +525,7 @@ export function RaceModals(p: RaceModalsProps) {
                 onClick={() => void handleCopyBeatMyTime()}
                 className="rounded border border-amber-400/50 bg-amber-500/15 py-2.5 text-xs font-bold text-amber-300 hover:bg-amber-500/25"
               >
-                {copiedChallenge ? "Challenge Link Copied ✓" : "Copy \"Beat My Time\" Invite"}
+                {copiedChallenge ? "Challenge Link Copied ✓" : 'Copy "Beat My Time" Invite'}
               </button>
             </div>
 
@@ -511,7 +546,7 @@ export function RaceModals(p: RaceModalsProps) {
                   {p.isMultiplayer
                     ? "Back to Paddock (Host)"
                     : p.isDaily
-                      ? "Back to Daily Leaderboard"
+                      ? "Daily Leaderboard"
                       : "Tracks & Setup"}
                 </button>
               )}
