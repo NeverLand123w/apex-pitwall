@@ -99,9 +99,9 @@ export function AssettoMinimap({
       <button
         onMouseDown={(e) => e.preventDefault()}
         onClick={onCycleMode}
-        className="absolute top-14 right-3 z-20 rounded-md bg-[#12161c]/90 px-2.5 py-1 font-mono text-[10px] font-bold text-zinc-300 ring-1 ring-white/10 hover:text-white md:top-auto md:right-auto md:bottom-4 md:left-4 md:px-3 md:py-1.5 md:text-[11px]"
+        className="hidden md:block absolute bottom-4 left-4 z-20 rounded-md bg-[#12161c]/90 px-3 py-1.5 font-mono text-[11px] font-bold text-zinc-300 ring-1 ring-white/10 hover:text-white"
       >
-        MAP (N)
+        MAP OFF (N)
       </button>
     );
   }
@@ -110,15 +110,15 @@ export function AssettoMinimap({
   const followViewBox = `${-zoomSpan} ${-zoomSpan * 1.15} ${zoomSpan * 2} ${zoomSpan * 1.75}`;
 
   return (
-    <div className="absolute top-14 right-3 z-20 w-36 overflow-hidden rounded-md bg-[#12161c]/90 font-mono shadow-2xl ring-1 ring-white/10 md:top-auto md:right-auto md:bottom-4 md:left-4 md:w-60">
-      <div className="flex items-center justify-between border-b border-white/10 px-2 py-1 text-[9px] md:px-2.5 md:py-1.5 md:text-[10px]">
+    <div className="hidden md:block absolute bottom-4 left-4 z-20 w-60 overflow-hidden rounded-md bg-[#12161c]/90 font-mono shadow-2xl ring-1 ring-white/10">
+      <div className="flex items-center justify-between border-b border-white/10 px-2.5 py-1.5 text-[10px]">
         <button
           onMouseDown={(e) => e.preventDefault()}
           onClick={onCycleMode}
           className="font-bold tracking-wider text-zinc-200 hover:text-emerald-400"
           title="Switch Minimap Mode (N)"
         >
-          {mode === "FOLLOW" ? "RADAR" : "MAP"}
+          {mode === "FOLLOW" ? "RADAR (N)" : "CIRCUIT (N)"}
         </button>
 
         <span className={`font-black tracking-wider ${upcomingCallout.tone}`}>
@@ -126,7 +126,7 @@ export function AssettoMinimap({
         </span>
 
         {mode === "FOLLOW" && (
-          <div className="hidden items-center gap-1 md:flex">
+          <div className="flex items-center gap-1">
             <button
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => setZoomSpan((z) => Math.max(700, z - 200))}
@@ -145,9 +145,9 @@ export function AssettoMinimap({
         )}
       </div>
 
-      <div onClick={onCycleMode} className="cursor-pointer p-1 md:p-1.5">
+      <div onClick={onCycleMode} className="cursor-pointer p-1.5">
         {mode === "FOLLOW" ? (
-          <svg viewBox={followViewBox} className="h-24 w-full md:h-44">
+          <svg viewBox={followViewBox} className="h-44 w-full">
             <g transform={`rotate(${rotateDeg}) translate(${-carX}, ${-carY})`}>
               <polyline
                 points={pitPoints}
@@ -219,7 +219,7 @@ export function AssettoMinimap({
             </g>
           </svg>
         ) : (
-          <svg viewBox={fullViewBox} className="h-24 w-full md:h-44">
+          <svg viewBox={fullViewBox} className="h-44 w-full">
             <polyline
               points={pitPoints}
               fill="none"

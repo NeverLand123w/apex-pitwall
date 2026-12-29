@@ -1,3 +1,4 @@
+// apps/web/src/engine/renderer3d.ts
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RGBELoader } from "three/examples/jsm/loaders/RGBELoader.js";
@@ -223,7 +224,9 @@ export class RaceRenderer3D {
     this.skyDomeMat = sky.mat;
     this.scene.add(this.skyDomeMesh);
 
-    this.camera = new THREE.PerspectiveCamera(62, w / h, 2, 10500);
+    const initAspect = w / h;
+    const initFov = initAspect < 0.9 ? 82 : 62;
+    this.camera = new THREE.PerspectiveCamera(initFov, initAspect, 2, 10500);
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.16, 0.35, 1.85);
@@ -302,10 +305,12 @@ export class RaceRenderer3D {
 
     const spawn = track.data.startGrid[spawnGridSlot] ?? track.data.startGrid[0];
     this.camAngle = spawn.angle;
+    const initBack = initAspect < 0.9 ? 116 : 86;
+    const initHeight = initAspect < 0.9 ? 40 : 29;
     this.camPos.set(
-      spawn.x - Math.cos(spawn.angle) * 86,
-      29,
-      spawn.y - Math.sin(spawn.angle) * 86
+      spawn.x - Math.cos(spawn.angle) * initBack,
+      initHeight,
+      spawn.y - Math.sin(spawn.angle) * initBack
     );
     this.camLookAt.set(
       spawn.x + Math.cos(spawn.angle) * 70,
@@ -327,7 +332,6 @@ export class RaceRenderer3D {
     this.sunLight.castShadow = cfg.shadows;
     this.bloomPass.enabled = cfg.bloom;
 
-    // Trim alpha-tested tree overdraw massively in LOW preset for smooth mobile FPS
     if (this.treeInstances) {
       this.treeInstances.count =
         preset === "LOW" ? Math.min(80, this.fullTreeCount) : this.fullTreeCount;
@@ -393,7 +397,6 @@ export class RaceRenderer3D {
       );
     };
 
-    // Skip heavy 5MB HDR download on LOW preset (uses fast procedural sky shader!)
     if (this.graphicsPreset === "LOW") {
       stepDone("Fast sky enabled");
     } else {
@@ -663,6 +666,7 @@ export class RaceRenderer3D {
     trackWetness = 0
   ): void {
     const isLow = this.graphicsPreset === "LOW";
+    const isPortrait = this.camera.aspect < 0.9;
 
     this.carGroup.position.set(car.x, 0.28, car.y);
     this.carGroup.rotation.y = -car.angle;
@@ -709,7 +713,6 @@ export class RaceRenderer3D {
       updateRealisticSpray(this.spraySystem, car.speed, trackWetness, dt);
     }
 
-    // Throttle racing-line color buffer upload to ~10 Hz (saves huge mobile GPU bandwidth)
     const absSpeed = Math.abs(car.speed);
     this.lineColorFrameCounter++;
     if (this.racingLineVisible && this.racingLineMesh && this.lineColorFrameCounter >= 6) {
@@ -725,6 +728,11 @@ export class RaceRenderer3D {
     const safeDt = Math.min(Math.max(dt, 0.001), 0.05);
     const speedRatio = Math.min(absSpeed / CAR_TUNING.MAX_SPEED, 1);
 
+    // Portrait mobile FOV & pullback so the track and cars stay properly scaled (never zoomed-in)
+    const portraitFovBoost = isPortrait ? Math.min(26, (0.9 - this.camera.aspect) * 58) : 0;
+    const portraitDistBoost = isPortrait ? 32 : 0;
+    const portraitHeightBoost = isPortrait ? 13 : 0;
+
     if (this.cameraMode === "CHASE") {
       const yawLerp = 1 - Math.exp(-18.0 * safeDt);
       this.camAngle += shortestAngleDelta(this.camAngle, car.angle) * yawLerp;
@@ -732,24 +740,24 @@ export class RaceRenderer3D {
       const fx = Math.cos(this.camAngle);
       const fz = Math.sin(this.camAngle);
 
-      const distBehind = 80 + speedRatio * 10;
-      const height = 26 + speedRatio * 2.5;
+      const distBehind = 80 + portraitDistBoost + speedRatio * 10;
+      const height = 26 + portraitHeightBoost + speedRatio * 2.5;
       const desiredPos = new THREE.Vector3(
         car.x - fx * distBehind,
         height,
         car.y - fz * distBehind
       );
       const desiredLook = new THREE.Vector3(
-        car.x + Math.cos(car.angle) * 90,
+        car.x + Math.cos(car.angle) * (isPortrait ? 110 : 90),
         7.5,
-        car.y + Math.sin(car.angle) * 90
+        car.y + Math.sin(car.angle) * (isPortrait ? 110 : 90)
       );
 
       const posLerp = 1 - Math.exp(-22 * safeDt);
       this.camPos.lerp(desiredPos, posLerp);
       this.camLookAt.lerp(desiredLook, posLerp);
 
-      const targetFov = 58 + speedRatio * 13 + (car.ersActive ? 3 : 0);
+      const targetFov = 58 + portraitFovBoost + speedRatio * 13 + (car.ersActive ? 3 : 0);
       this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-8 * safeDt));
       this.camera.updateProjectionMatrix();
     } else {
@@ -760,7 +768,7 @@ export class RaceRenderer3D {
       this.camPos.set(car.x - fx * 10, 14.5, car.y - fz * 10);
       this.camLookAt.set(car.x + fx * 120, 7.5, car.y + fz * 120);
 
-      const targetFov = 68 + speedRatio * 14 + (car.ersActive ? 5 : 0);
+      const targetFov = 68 + portraitFovBoost * 0.75 + speedRatio * 14 + (car.ersActive ? 5 : 0);
       this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-6 * safeDt));
       this.camera.updateProjectionMatrix();
     }
@@ -786,7 +794,14 @@ export class RaceRenderer3D {
       let rig = this.rivalRigs.get(r.id);
       if (!rig) {
         const built = this.buildCar(r.color);
-        if (r.name) built.root.add(createNameplateSprite(r.name, r.color));
+        if (r.name) {
+          const nameplate = createNameplateSprite(r.name, r.color);
+          if (isPortrait) {
+            nameplate.scale.set(22, 5.5, 1);
+            nameplate.position.set(0, 19, 0);
+          }
+          built.root.add(nameplate);
+        }
 
         let scLightBarMat: THREE.MeshStandardMaterial | undefined;
         if (r.id === "safety-car") {
@@ -918,7 +933,6 @@ export class RaceRenderer3D {
       );
     }
 
-    // CRITICAL MOBILE FPS FIX: Bypass offscreen EffectComposer whenever bloom is disabled!
     if (this.bloomPass.enabled) {
       this.composer.render();
     } else {
@@ -1321,7 +1335,7 @@ export class RaceRenderer3D {
 
         const marker = createNameplateSprite("YOUR PIT", "#facc15");
         marker.position.set(bay.x, 24, bay.y);
-        marker.scale.set(42, 10.5, 1);
+        marker.scale.set(34, 8.5, 1);
         this.scene.add(marker);
       }
     }

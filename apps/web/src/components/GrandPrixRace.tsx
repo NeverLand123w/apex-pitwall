@@ -44,6 +44,12 @@ import {
   isTouchPrimaryDevice,
   saveGraphicsPreset,
 } from "@/engine/graphicsConfig";
+import {
+  enterMobileFullscreenPortrait,
+  exitMobileFullscreen,
+  isCurrentlyFullscreen,
+  isMobilePhone,
+} from "@/lib/mobileDisplay";
 import { trackFunnel } from "@/lib/analytics";
 import { RaceHudLayer } from "@/components/RaceHud";
 import { RaceModals } from "@/components/RaceModals";
@@ -133,8 +139,11 @@ export function GrandPrixRace({
   remoteRacersRef.current = remoteRacers;
 
   const [loadProgress, setLoadProgress] = useState(0);
-  const [loadLabel, setLoadLabel] = useState("Initializing circuit...");
   const [contextLost, setContextLost] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [landscapeBlocked, setLandscapeBlocked] = useState(false);
+  const landscapeBlockedRef = useRef(false);
+  landscapeBlockedRef.current = landscapeBlocked;
 
   const [pitMenuOpen, setPitMenuOpen] = useState(false);
   const [pitTyreChoice, setPitTyreChoice] = useState<TyreCompound | "KEEP">("MEDIUM");
@@ -179,7 +188,7 @@ export function GrandPrixRace({
     [minimapTrack, gridSlot]
   );
 
-  // Detect touch device & compact screen on client mount
+  // Mobile detection, portrait-only enforcement on phones, and fullscreen tracking
   useEffect(() => {
     const touch = isTouchPrimaryDevice();
     setTouchControlsOn(touch);
@@ -187,6 +196,33 @@ export function GrandPrixRace({
     if (touch || window.innerWidth < 768) {
       setMinimapMode("HIDDEN");
     }
+
+    const syncOrientationAndFs = () => {
+      setIsFullscreen(isCurrentlyFullscreen());
+      const phoneInLandscape = isMobilePhone() && window.innerWidth > window.innerHeight;
+      setLandscapeBlocked(phoneInLandscape);
+    };
+
+    syncOrientationAndFs();
+    window.addEventListener("resize", syncOrientationAndFs);
+    window.addEventListener("orientationchange", syncOrientationAndFs);
+    document.addEventListener("fullscreenchange", syncOrientationAndFs);
+
+    return () => {
+      window.removeEventListener("resize", syncOrientationAndFs);
+      window.removeEventListener("orientationchange", syncOrientationAndFs);
+      document.removeEventListener("fullscreenchange", syncOrientationAndFs);
+      if (isMobilePhone()) void exitMobileFullscreen();
+    };
+  }, []);
+
+  const handleEnterFullscreenPortrait = useCallback(() => {
+    if (!isMobilePhone() || isCurrentlyFullscreen()) return;
+    void enterMobileFullscreenPortrait().then((fs) => setIsFullscreen(fs));
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    void enterMobileFullscreenPortrait().then((fs) => setIsFullscreen(fs));
   }, []);
 
   const handleTouchChange = useCallback((partial: Partial<TouchControlState>) => {
@@ -300,10 +336,7 @@ export function GrandPrixRace({
       playerColor,
       gridSlot,
       initialPreset,
-      (progress, label) => {
-        setLoadProgress(progress);
-        setLoadLabel(label);
-      },
+      (progress) => setLoadProgress(progress),
       (lost) => {
         setContextLost(lost);
         if (lost) trackFunnel("webgl_context_lost", { trackId });
@@ -434,6 +467,20 @@ export function GrandPrixRace({
 
     const loop = new GameLoop(
       (dt) => {
+        // Freeze movement completely if phone is rotated to landscape
+        if (landscapeBlockedRef.current) {
+          audio.update({
+            rpm: 0,
+            speed: 0,
+            throttle: false,
+            ersActive: false,
+            slipAngle: 0,
+            surface: physics.surface,
+            paused: true,
+          });
+          return;
+        }
+
         const rawCtrl = input.getInput();
         const rcPre = raceControl.getState();
         const raceHalted = rcPre.finished;
@@ -1208,21 +1255,32 @@ export function GrandPrixRace({
     rendererRef.current && setRacingLineOn(rendererRef.current.toggleRacingLine());
 
   return (
-    <div className="relative h-[100dvh] w-[100dvw] overflow-hidden bg-zinc-950 touch-none select-none">
+    <div
+      onPointerDown={handleEnterFullscreenPortrait}
+      className="relative h-[100dvh] w-[100dvw] overflow-hidden bg-zinc-950 touch-none select-none"
+    >
       <div ref={containerRef} className="h-full w-full" />
 
+      {/* Ultra-slim 2px Top Edge Loading Hairline (zero visual clutter) */}
       {loadProgress < 1 && (
-        <div className="pointer-events-none fixed bottom-24 right-3 z-30 w-56 rounded-md bg-[#12161c]/90 px-3 py-2 font-mono text-xs ring-1 ring-white/15 md:bottom-20 md:right-4 md:w-64">
-          <div className="flex justify-between text-[11px] text-zinc-300">
-            <span className="truncate">{loadLabel}</span>
-            <span className="font-bold text-emerald-400">{Math.round(loadProgress * 100)}%</span>
-          </div>
-          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
-            <div
-              className="h-full bg-emerald-400 transition-all duration-150"
-              style={{ width: `${Math.round(loadProgress * 100)}%` }}
-            />
-          </div>
+        <div className="pointer-events-none fixed inset-x-0 top-0 z-40 h-0.5 bg-zinc-900">
+          <div
+            className="h-full bg-emerald-400 transition-all duration-150"
+            style={{ width: `${Math.round(loadProgress * 100)}%` }}
+          />
+        </div>
+      )}
+
+      {/* Portrait-Only Lock Screen when Phone is Rotated to Landscape */}
+      {landscapeBlocked && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#08090d]/95 p-6 text-center font-mono">
+          <div className="text-3xl text-amber-400">📱</div>
+          <h2 className="mt-2 text-base font-black uppercase tracking-wider text-white">
+            Portrait Mode Only
+          </h2>
+          <p className="mt-1 max-w-xs text-xs text-zinc-400">
+            Rotate your phone upright to continue racing.
+          </p>
         </div>
       )}
 
@@ -1270,6 +1328,8 @@ export function GrandPrixRace({
         paused={paused}
         multiplayer={isMultiplayer}
         isTouchDevice={touchControlsOn}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={handleToggleFullscreen}
         onMute={toggleMute}
         onCamera={() => rendererRef.current && setCameraMode(rendererRef.current.toggleCameraMode())}
         onLine={toggleLine}
@@ -1280,7 +1340,7 @@ export function GrandPrixRace({
       />
 
       <TouchControls
-        visible={touchControlsOn && !paused && !pitMenuOpen && !pitServicing}
+        visible={touchControlsOn && !paused && !pitMenuOpen && !pitServicing && !landscapeBlocked}
         onChange={handleTouchChange}
       />
 

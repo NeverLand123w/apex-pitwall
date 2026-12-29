@@ -44,6 +44,8 @@ interface RaceHudLayerProps {
   paused: boolean;
   multiplayer: boolean;
   isTouchDevice?: boolean;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
   onMute: () => void;
   onCamera: () => void;
   onLine: () => void;
@@ -64,32 +66,32 @@ function deriveAlert(hud: HudSnapshot, pitMenuOpen: boolean, pitServicing: boole
   const wetPct = Math.round(hud.trackWetness * 100);
 
   if (hud.scSpeedViolation) {
-    return { tone: "danger", title: "SLOW DOWN — SAFETY CAR!", detail: "Drop below 195 km/h!" };
+    return { tone: "danger", title: "SLOW DOWN — SAFETY CAR", detail: "Under 195 km/h!" };
   }
   if (hud.frontWingDamage >= 35 || hud.chassisDamage >= 35) {
     return {
       tone: "danger",
       title: `DAMAGE ${Math.max(hud.frontWingDamage, hud.chassisDamage)}%`,
-      detail: "Box for repairs or Tow!",
+      detail: "Box or Tow to repair",
     };
   }
   if (hud.trackWetness > 0.22 && hud.compound !== "WET") {
-    return { tone: "danger", title: `WET TRACK (${wetPct}%) — BOX FOR WETS`, detail: "Slicks hydroplaning!" };
+    return { tone: "danger", title: `WET ${wetPct}% — BOX FOR WETS`, detail: "Slicks sliding" };
   }
   if (hud.trackWetness < 0.12 && hud.compound === "WET") {
-    return { tone: "warn", title: "DRY TRACK — BOX FOR SLICKS", detail: "Wet tyres overheating!" };
+    return { tone: "warn", title: "DRY — BOX FOR SLICKS", detail: "Wets overheating" };
   }
   if (hud.surface === "GRASS" && hud.speedKmh > 25) {
-    return { tone: "warn", title: `OFF-TRACK (${rc.trackLimitStrikes}/3)`, detail: "Return to asphalt!" };
+    return { tone: "warn", title: `OFF-TRACK (${rc.trackLimitStrikes}/3)`, detail: "Stay on track" };
   }
   if (hud.warnings.grip) {
-    return { tone: "danger", title: `TYRES WORN (${maxWear}%) — BOX SOON`, detail: "Grip cliff reached!" };
+    return { tone: "danger", title: `TYRES ${maxWear}% — BOX`, detail: "Low grip" };
   }
   if (hud.warnings.temp) {
-    return { tone: "warn", title: `TYRES HOT (${maxTemp}°C)`, detail: "Ease through fast corners." };
+    return { tone: "warn", title: `TYRES ${maxTemp}°C`, detail: "Cool tyres" };
   }
   if (hud.warnings.fuel) {
-    return { tone: "danger", title: `LOW FUEL (${hud.fuelPct}%)`, detail: "Box to refuel!" };
+    return { tone: "danger", title: `FUEL ${hud.fuelPct}% — BOX`, detail: "Low fuel" };
   }
   return null;
 }
@@ -106,36 +108,36 @@ export function RaceHudLayer(props: RaceHudLayerProps) {
     ? null
     : props.stewardBanner
       ? {
-          title: props.stewardBanner.title,
-          detail: props.stewardBanner.detail,
-          tone: ({ red: "danger", amber: "warn", emerald: "good" } as const)[
-            props.stewardBanner.tone
-          ],
-        }
+        title: props.stewardBanner.title,
+        detail: props.stewardBanner.detail,
+        tone: ({ red: "danger", amber: "warn", emerald: "good" } as const)[
+          props.stewardBanner.tone
+        ],
+      }
       : hud.safetyCarPhase !== "NONE"
         ? {
-            tone: "warn",
-            title:
-              hud.safetyCarPhase === "IN_THIS_LAP"
-                ? "Safety car in this lap"
-                : "Safety car deployed",
-            detail: "Under 195 km/h • No overtaking.",
-          }
+          tone: "warn",
+          title:
+            hud.safetyCarPhase === "IN_THIS_LAP"
+              ? "SC IN THIS LAP"
+              : "SAFETY CAR (<195 km/h)",
+          detail: "No overtaking",
+        }
         : hud.inPitLane && !props.pitMenuOpen && !hud.retiredDNF
           ? {
-              tone: "info",
-              title: hud.inPitBox ? "Slow to a stop for Pit Menu" : "Pit lane — Stop in Yellow Box",
-            }
+            tone: "info",
+            title: hud.inPitBox ? "STOP FOR PIT MENU" : "PIT LANE — YELLOW BOX",
+          }
           : !hud.inPitLane && hud.pitGhosted && !hud.retiredDNF
-            ? { tone: "info", title: "Safe pit exit (ghosted)" }
+            ? { tone: "info", title: "PIT EXIT (GHOSTED)" }
             : activeAlert
               ? activeAlert
               : hud.localYellowFlag
-                ? { tone: "warn", title: "Yellow flag ahead" }
+                ? { tone: "warn", title: "YELLOW FLAG" }
                 : rc.lightsOutFlash
-                  ? { tone: "good", title: "LIGHTS OUT — GO!" }
+                  ? { tone: "good", title: "GO!" }
                   : rc.startPhase === "LIGHTS"
-                    ? { tone: "info", title: `Forecast: ${hud.forecastLabel}` }
+                    ? { tone: "info", title: hud.forecastLabel }
                     : null;
 
   return (
@@ -144,17 +146,19 @@ export function RaceHudLayer(props: RaceHudLayerProps) {
         <ProximityArrows blips={hud.proximityBlips} />
       )}
 
-      {/* MOBILE / COMPACT TOP STRIP (Visible on < md or touch devices) — Leaves 85%+ screen clear! */}
+      {/* MOBILE ULTRA-SLIM FLOATING HUD (< md) */}
       <div className={`${face.className} tabular-nums text-[#e8ecf1] md:hidden`}>
-        <MobileTopBar
+        <MobileMicroHud
           hud={hud}
           camera={props.camera}
           paused={props.paused}
+          isFullscreen={Boolean(props.isFullscreen)}
+          onToggleFullscreen={props.onToggleFullscreen}
           onCamera={props.onCamera}
           onMenu={props.onMenu}
           onTow={canTow ? props.onTow : undefined}
         />
-        <MobileMessages hud={hud} notice={notice} />
+        <MobileMicroMessages hud={hud} notice={notice} />
       </div>
 
       {/* DESKTOP FULL HUD (md and up) */}
@@ -180,7 +184,6 @@ export function RaceHudLayer(props: RaceHudLayerProps) {
         <Cockpit hud={hud} />
       </div>
 
-      {/* Minimap (Hidden by default on mobile; desktop bottom-left) */}
       <AssettoMinimap
         track={props.track}
         carX={hud.carX}
@@ -197,12 +200,14 @@ export function RaceHudLayer(props: RaceHudLayerProps) {
   );
 }
 
-/* ---------------- MOBILE ULTRA-CLEAN TOP STRIP ---------------- */
+/* ---------------- MOBILE ULTRA-COMPACT FLOATING HUD ---------------- */
 
-function MobileTopBar({
+function MobileMicroHud({
   hud,
   camera,
   paused,
+  isFullscreen,
+  onToggleFullscreen,
   onCamera,
   onMenu,
   onTow,
@@ -210,6 +215,8 @@ function MobileTopBar({
   hud: HudSnapshot;
   camera: string;
   paused: boolean;
+  isFullscreen: boolean;
+  onToggleFullscreen?: () => void;
   onCamera: () => void;
   onMenu: () => void;
   onTow?: () => void;
@@ -220,91 +227,98 @@ function MobileTopBar({
 
   return (
     <div
-      className="fixed inset-x-0 top-0 z-20 flex items-center justify-between gap-2 border-b border-white/10 bg-[#0d1016]/80 px-2.5 py-1.5 backdrop-blur-xs"
+      className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-start justify-between px-2 pt-1.5"
       style={{ paddingTop: "max(6px, env(safe-area-inset-top))" }}
     >
-      {/* Left: Position & Lap */}
-      <div className="pointer-events-none flex items-baseline gap-2">
-        <span className="text-lg font-bold leading-none text-white">
+      {/* Top-Left: Tiny Position & Lap Chip */}
+      <div className="flex items-center gap-1.5 rounded bg-black/45 px-2 py-0.5 text-[11px] ring-1 ring-white/10">
+        <span className="font-bold text-white">
           P{hud.position}
-          <span className={`text-xs ${MUTED}`}>/{hud.totalCars}</span>
+          <span className="text-[9px] text-zinc-400">/{hud.totalCars}</span>
         </span>
-        <span className="text-xs font-semibold text-zinc-300">
+        <span className="text-zinc-500">•</span>
+        <span className="text-[10px] font-semibold text-zinc-200">
           L{rc.lap}/{rc.totalLaps}
         </span>
         {rc.mandatoryPitStops > 0 && !rc.pitRuleCompliant && (
-          <span className="rounded bg-amber-400/20 px-1 text-[10px] font-bold text-amber-300">
-            PIT
-          </span>
+          <span className="text-[9px] font-bold text-amber-300">PIT</span>
         )}
       </div>
 
-      {/* Center: Compact Speed + Gear + Fuel/ERS hairlines */}
-      <div className="pointer-events-none flex items-center gap-2.5">
-        <span className="rounded bg-white/10 px-1.5 py-0.5 text-sm font-bold leading-none text-white">
-          G{hud.gear}
-        </span>
-        <div className="leading-none">
-          <span className="text-lg font-bold text-white">{hud.speedKmh}</span>
-          <span className={`ml-0.5 text-[10px] ${MUTED}`}>km/h</span>
+      {/* Top-Center: Compact Speed / Gear / Micro Fuel+ERS Bars */}
+      <div className="flex flex-col items-center rounded bg-black/45 px-2.5 py-0.5 ring-1 ring-white/10">
+        <div className="flex items-baseline gap-1.5 leading-none">
+          <span className="text-[11px] font-bold text-amber-300">G{hud.gear}</span>
+          <span className="text-sm font-bold text-white">{hud.speedKmh}</span>
+          <span className="text-[9px] text-zinc-400">km/h</span>
+          <span className={`text-[9px] font-bold ${maxWear >= 75 ? "text-red-400" : "text-zinc-400"}`}>
+            {hud.compound[0]}{maxWear}%
+          </span>
         </div>
-        <div className="hidden w-16 space-y-1 min-[420px]:block">
-          <div className="h-1 bg-zinc-800">
+        <div className="mt-0.5 grid w-24 grid-cols-2 gap-1">
+          <div className="h-[3px] overflow-hidden rounded-full bg-white/15">
             <div className="h-full" style={{ width: `${hud.fuelPct}%`, background: fuelTone }} />
           </div>
-          <div className="h-1 bg-zinc-800">
+          <div className="h-[3px] overflow-hidden rounded-full bg-white/15">
             <div className="h-full bg-[#4aa8ff]" style={{ width: `${hud.ers}%` }} />
           </div>
         </div>
-        <span className={`hidden text-[10px] font-bold min-[480px]:inline ${maxWear >= 75 ? "text-red-400" : MUTED}`}>
-          {hud.compound[0]} {maxWear}%
-        </span>
       </div>
 
-      {/* Right: Compact Essential Tap Actions */}
-      <div className="flex items-center gap-1">
+      {/* Top-Right: Tiny Translucent Icon Buttons */}
+      <div className="pointer-events-auto flex items-center gap-1">
         {onTow && (hud.frontWingDamage >= 35 || hud.chassisDamage >= 35) && (
           <button
             type="button"
             onClick={onTow}
-            className="rounded bg-amber-400/20 px-2 py-1 text-[11px] font-bold text-amber-300"
+            className="flex h-6 items-center rounded bg-amber-400/25 px-1.5 text-[10px] font-bold text-amber-200 ring-1 ring-amber-400/40"
           >
-            Tow
+            TOW
+          </button>
+        )}
+        {onToggleFullscreen && !isFullscreen && (
+          <button
+            type="button"
+            onClick={onToggleFullscreen}
+            aria-label="Fullscreen"
+            className="flex h-6 w-6 items-center justify-center rounded bg-black/50 text-[11px] text-zinc-200 ring-1 ring-white/15"
+          >
+            ⛶
           </button>
         )}
         <button
           type="button"
           onClick={onCamera}
-          className="rounded bg-white/10 px-2 py-1 text-[11px] font-bold text-zinc-200"
+          className="flex h-6 items-center rounded bg-black/50 px-1.5 text-[10px] font-bold text-zinc-200 ring-1 ring-white/15"
         >
-          {camera === "CHASE" ? "Cam" : "T-Cam"}
+          {camera === "CHASE" ? "C1" : "C2"}
         </button>
         <button
           type="button"
           onClick={onMenu}
-          className="rounded bg-red-600/80 px-2.5 py-1 text-[11px] font-bold text-white"
+          aria-label="Pause"
+          className="flex h-6 w-7 items-center justify-center rounded bg-red-600/80 text-[10px] font-bold text-white"
         >
-          {paused ? "Play" : "❚❚"}
+          {paused ? "▶" : "❚❚"}
         </button>
       </div>
     </div>
   );
 }
 
-function MobileMessages({ hud, notice }: { hud: HudSnapshot; notice: RaceNotice | null }) {
+function MobileMicroMessages({ hud, notice }: { hud: HudSnapshot; notice: RaceNotice | null }) {
   const lights = hud.raceControl.startPhase === "LIGHTS";
   return (
-    <div className="pointer-events-none fixed left-1/2 top-12 z-20 flex -translate-x-1/2 flex-col items-center gap-1.5">
+    <div className="pointer-events-none fixed left-1/2 top-11 z-20 flex -translate-x-1/2 flex-col items-center gap-1">
       {lights && (
-        <div className={`${PANEL} flex gap-2 px-3.5 py-2`}>
+        <div className="flex gap-1.5 rounded-full bg-black/65 px-3 py-1 ring-1 ring-white/15">
           {[0, 1, 2, 3, 4].map((i) => (
             <div
               key={i}
-              className={`h-5 w-5 rounded-full ${
-                i < hud.raceControl.redLightsLit
-                  ? "bg-[#e5383b] shadow-[0_0_12px_#e5383b]"
+              className={`h-3.5 w-3.5 rounded-full ${i < hud.raceControl.redLightsLit
+                  ? "bg-[#e5383b] shadow-[0_0_8px_#e5383b]"
                   : "bg-[#262c35]"
-              }`}
+                }`}
             />
           ))}
         </div>
@@ -312,7 +326,7 @@ function MobileMessages({ hud, notice }: { hud: HudSnapshot; notice: RaceNotice 
       {notice && (
         <div
           role="status"
-          className="max-w-[90vw] truncate rounded-full bg-[#12161c]/85 px-3 py-0.5 text-xs font-bold ring-1 ring-white/15"
+          className="max-w-[82vw] truncate rounded-full bg-black/60 px-2.5 py-0.5 text-[10px] font-bold tracking-wide ring-1 ring-white/10"
           style={{ color: TONE[notice.tone] }}
         >
           {notice.title}
@@ -347,9 +361,8 @@ function Tower({ hud }: { hud: HudSnapshot }) {
 
       <div className="border-t border-white/10 px-3 py-2">
         <div
-          className={`text-2xl font-semibold ${
-            rc.currentLapInvalidated ? "text-[#e5383b] line-through" : ""
-          }`}
+          className={`text-2xl font-semibold ${rc.currentLapInvalidated ? "text-[#e5383b] line-through" : ""
+            }`}
         >
           {formatLapTime(rc.currentLapMs)}
         </div>
@@ -373,9 +386,8 @@ function Tower({ hud }: { hud: HudSnapshot }) {
         {standings.slice(start, start + 3).map((s) => (
           <div
             key={s.id}
-            className={`flex items-center gap-2 px-3 py-0.5 text-sm ${
-              s.isPlayer ? "bg-white/10 font-bold" : ""
-            }`}
+            className={`flex items-center gap-2 px-3 py-0.5 text-sm ${s.isPlayer ? "bg-white/10 font-bold" : ""
+              }`}
           >
             <span className={`w-5 ${MUTED}`}>{s.position}</span>
             <span className="h-3.5 w-1" style={{ background: s.color }} />
@@ -416,9 +428,8 @@ const Btn = ({
   <button
     onMouseDown={(e) => e.preventDefault()}
     onClick={onClick}
-    className={`flex h-9 items-center gap-1.5 px-2.5 text-sm hover:bg-white/10 focus-visible:outline focus-visible:outline-2 ${
-      off ? MUTED : ""
-    }`}
+    className={`flex h-9 items-center gap-1.5 px-2.5 text-sm hover:bg-white/10 focus-visible:outline focus-visible:outline-2 ${off ? MUTED : ""
+      }`}
   >
     {children}
     {k && <kbd className={`font-sans text-[10px] ${MUTED}`}>{k}</kbd>}
@@ -478,11 +489,10 @@ function Messages({ hud, notice }: { hud: HudSnapshot; notice: RaceNotice | null
           {[0, 1, 2, 3, 4].map((i) => (
             <div
               key={i}
-              className={`h-8 w-8 rounded-full ${
-                i < hud.raceControl.redLightsLit
+              className={`h-8 w-8 rounded-full ${i < hud.raceControl.redLightsLit
                   ? "bg-[#e5383b] shadow-[0_0_16px_#e5383b]"
                   : "bg-[#262c35]"
-              }`}
+                }`}
             />
           ))}
         </div>
