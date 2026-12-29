@@ -12,9 +12,10 @@ export interface ProximityBlip {
 
 interface ProximityArrowsProps {
   blips: ProximityBlip[];
+  compact?: boolean;
 }
 
-export function ProximityArrows({ blips }: ProximityArrowsProps) {
+export function ProximityArrows({ blips, compact = false }: ProximityArrowsProps) {
   if (blips.length === 0) return null;
 
   let closestLeft: ProximityBlip | null = null;
@@ -33,34 +34,38 @@ export function ProximityArrows({ blips }: ProximityArrowsProps) {
     }
   }
 
+  if (compact) {
+    return (
+      <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
+        {closestLeft && (
+          <div
+            className={`absolute top-1/3 left-0 h-24 w-1 rounded-r ${
+              closestLeft.dist < 68
+                ? "bg-red-500 shadow-[0_0_12px_#ef4444]"
+                : "bg-amber-400 shadow-[0_0_8px_#facc15]"
+            }`}
+          />
+        )}
+        {closestRight && (
+          <div
+            className={`absolute top-1/3 right-0 h-24 w-1 rounded-l ${
+              closestRight.dist < 68
+                ? "bg-red-500 shadow-[0_0_12px_#ef4444]"
+                : "bg-amber-400 shadow-[0_0_8px_#facc15]"
+            }`}
+          />
+        )}
+      </div>
+    );
+  }
+
   const fmtMeters = (units: number) => `${Math.max(1, Math.round(units / 10))}m`;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden font-mono">
-      {/* MOBILE: Tiny unobtrusive edge chevrons */}
       {closestLeft && (
         <div
-          className={`absolute top-1/2 left-1.5 -translate-y-1/2 text-xl font-black md:hidden ${
-            closestLeft.dist < 68 ? "animate-pulse text-red-500" : "text-amber-400"
-          }`}
-        >
-          ◀
-        </div>
-      )}
-      {closestRight && (
-        <div
-          className={`absolute top-1/2 right-1.5 -translate-y-1/2 text-xl font-black md:hidden ${
-            closestRight.dist < 68 ? "animate-pulse text-red-500" : "text-amber-400"
-          }`}
-        >
-          ▶
-        </div>
-      )}
-
-      {/* DESKTOP: Full proximity badges + mini radar */}
-      {closestLeft && (
-        <div
-          className={`hidden absolute top-1/2 left-[24%] -translate-y-1/2 items-center gap-2 rounded-xl border-2 px-3.5 py-2 shadow-2xl backdrop-blur-xs md:flex ${
+          className={`absolute top-1/2 left-[24%] flex -translate-y-1/2 items-center gap-2 rounded-xl border-2 px-3.5 py-2 shadow-2xl backdrop-blur-xs ${
             closestLeft.dist < 68
               ? "animate-pulse border-red-500 bg-red-600/35 text-red-100"
               : "border-amber-400/90 bg-amber-500/25 text-amber-100"
@@ -78,7 +83,7 @@ export function ProximityArrows({ blips }: ProximityArrowsProps) {
 
       {closestRight && (
         <div
-          className={`hidden absolute top-1/2 right-[24%] -translate-y-1/2 items-center gap-2 rounded-xl border-2 px-3.5 py-2 text-right shadow-2xl backdrop-blur-xs md:flex ${
+          className={`absolute top-1/2 right-[24%] flex -translate-y-1/2 items-center gap-2 rounded-xl border-2 px-3.5 py-2 text-right shadow-2xl backdrop-blur-xs ${
             closestRight.dist < 68
               ? "animate-pulse border-red-500 bg-red-600/35 text-red-100"
               : "border-amber-400/90 bg-amber-500/25 text-amber-100"
@@ -96,7 +101,7 @@ export function ProximityArrows({ blips }: ProximityArrowsProps) {
 
       {closestBehind && (
         <div
-          className={`hidden absolute bottom-36 left-1/2 -translate-x-1/2 items-center gap-2 rounded-xl border-2 px-4 py-1.5 shadow-2xl backdrop-blur-xs md:flex ${
+          className={`absolute bottom-36 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-xl border-2 px-4 py-1.5 shadow-2xl backdrop-blur-xs ${
             closestBehind.dist < 65
               ? "animate-pulse border-red-500 bg-red-600/35 text-red-100"
               : "border-amber-400/90 bg-amber-500/25 text-amber-100"
@@ -110,7 +115,7 @@ export function ProximityArrows({ blips }: ProximityArrowsProps) {
         </div>
       )}
 
-      <div className="hidden absolute bottom-48 left-1/2 -translate-x-1/2 rounded-full border border-zinc-700/80 bg-zinc-950/65 p-1.5 backdrop-blur-xs md:block">
+      <div className="absolute bottom-48 left-1/2 -translate-x-1/2 rounded-full border border-zinc-700/80 bg-zinc-950/65 p-1.5 backdrop-blur-xs">
         <svg viewBox="-180 -180 360 360" className="h-24 w-24">
           <circle cx="0" cy="0" r="165" fill="none" stroke="#3f3f46" strokeWidth="4" />
           <circle
