@@ -1,26 +1,25 @@
+// apps/web/src/engine/gameLoop.tsx
 import { SIMULATION } from "@apex/shared";
 
 export type UpdateFn = (dt: number) => void;
 export type RenderFn = (alpha: number, fps: number) => void;
 
-/**
- * Fixed-timestep 60 Hz game loop with render interpolation and pause/resume.
- */
 export class GameLoop {
   private readonly fixedDt = SIMULATION.FIXED_DT;
   private rafId: number | null = null;
+  private bgIntervalId: ReturnType<typeof setInterval> | null = null;
   private lastTime = 0;
   private accumulator = 0;
   private paused = false;
 
-  // Lightweight FPS tracker
   private fpsFrameCount = 0;
   private fpsTimer = 0;
   private currentFps = 60;
 
   constructor(
     private readonly onUpdate: UpdateFn,
-    private readonly onRender: RenderFn
+    private readonly onRender: RenderFn,
+    private readonly keepAliveInBackground = false
   ) {}
 
   start(): void {
@@ -28,12 +27,25 @@ export class GameLoop {
     this.lastTime = performance.now();
     this.accumulator = 0;
     this.rafId = requestAnimationFrame(this.tick);
+
+    // In multiplayer, keep physics/AI ticking if the tab is briefly backgrounded
+    if (this.keepAliveInBackground && this.bgIntervalId === null) {
+      this.bgIntervalId = setInterval(() => {
+        if (typeof document !== "undefined" && document.hidden && !this.paused) {
+          this.stepSimulation(performance.now());
+        }
+      }, 50);
+    }
   }
 
   stop(): void {
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
+    }
+    if (this.bgIntervalId !== null) {
+      clearInterval(this.bgIntervalId);
+      this.bgIntervalId = null;
     }
   }
 
@@ -61,19 +73,9 @@ export class GameLoop {
     return this.paused;
   }
 
-  private tick = (now: number): void => {
-    // Clamp dt to 100ms to prevent a "spiral of death" when switching browser tabs
-    const frameDt = Math.min((now - this.lastTime) / 1000, 0.1);
+  private stepSimulation(now: number): number {
+    const frameDt = Math.min(Math.max((now - this.lastTime) / 1000, 0), 0.1);
     this.lastTime = now;
-
-    // Update FPS readout every 0.5s
-    this.fpsFrameCount++;
-    this.fpsTimer += frameDt;
-    if (this.fpsTimer >= 0.5) {
-      this.currentFps = Math.round(this.fpsFrameCount / this.fpsTimer);
-      this.fpsFrameCount = 0;
-      this.fpsTimer = 0;
-    }
 
     if (!this.paused) {
       this.accumulator += frameDt;
@@ -81,6 +83,19 @@ export class GameLoop {
         this.onUpdate(this.fixedDt);
         this.accumulator -= this.fixedDt;
       }
+    }
+    return frameDt;
+  }
+
+  private tick = (now: number): void => {
+    const frameDt = this.stepSimulation(now);
+
+    this.fpsFrameCount++;
+    this.fpsTimer += frameDt;
+    if (this.fpsTimer >= 0.5) {
+      this.currentFps = Math.round(this.fpsFrameCount / this.fpsTimer);
+      this.fpsFrameCount = 0;
+      this.fpsTimer = 0;
     }
 
     const alpha = this.paused ? 0 : this.accumulator / this.fixedDt;

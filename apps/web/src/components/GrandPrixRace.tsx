@@ -138,6 +138,10 @@ export function GrandPrixRace({
 
   const remoteRacersRef = useRef<RemoteRacerState[]>(remoteRacers);
   remoteRacersRef.current = remoteRacers;
+  const restoreStateRef = useRef<CarNetSnapshot | null>(restoreState);
+  restoreStateRef.current = restoreState;
+  const ghostFramesRef = useRef<GhostFrame[] | undefined>(ghostFrames);
+  ghostFramesRef.current = ghostFrames;
 
   const [loadProgress, setLoadProgress] = useState(0);
   const [contextLost, setContextLost] = useState(false);
@@ -189,7 +193,6 @@ export function GrandPrixRace({
     [minimapTrack, gridSlot]
   );
 
-  // Mobile detection, LANDSCAPE-only enforcement on phones, and fullscreen tracking
   useEffect(() => {
     const touch = isTouchPrimaryDevice();
     setTouchControlsOn(touch);
@@ -252,8 +255,12 @@ export function GrandPrixRace({
   };
 
   const handleToggleMenu = () => {
-    if (isMultiplayer) setPaused((prev) => !prev);
-    else if (loopRef.current) setPaused(loopRef.current.togglePause());
+    if (isMultiplayer) {
+      // Never pause GameLoop in multiplayer — just toggle the live overlay menu!
+      setPaused((prev) => !prev);
+    } else if (loopRef.current) {
+      setPaused(loopRef.current.togglePause());
+    }
   };
 
   const showStewardMessage = (
@@ -354,9 +361,9 @@ export function GrandPrixRace({
       syncedLightsOutAt
     );
 
-    if (restoreState) {
-      physics.restoreFromSnapshot(restoreState);
-      raceControl.restoreFromSnapshot(restoreState);
+    if (restoreStateRef.current) {
+      physics.restoreFromSnapshot(restoreStateRef.current);
+      raceControl.restoreFromSnapshot(restoreStateRef.current);
     }
 
     const rivals = new AiRivalManager(
@@ -370,7 +377,7 @@ export function GrandPrixRace({
     const audio = new RaceAudioEngine();
     const weather = new WeatherSystem(raceSeed);
     const ghostRecorder = new GhostRecorder();
-    const ghostPlayer = new GhostPlayer(ghostFrames ?? []);
+    const ghostPlayer = new GhostPlayer(ghostFramesRef.current ?? []);
     let sessionBestLapMs = Infinity;
 
     rendererRef.current = renderer3d;
@@ -391,7 +398,10 @@ export function GrandPrixRace({
     };
 
     onRegisterGotHitHandler?.((hit) => {
-      if (physics.inPitLane || pitLockedRef.current || Date.now() < pitExitGhostUntil) return;
+      const menuOpenMp = isMultiplayer && (pausedRef.current || portraitBlockedRef.current);
+      if (physics.inPitLane || pitLockedRef.current || menuOpenMp || Date.now() < pitExitGhostUntil) {
+        return;
+      }
       const stunSec = hit.impactSpeed > 85 ? Math.min(0.4, (hit.impactSpeed - 85) / 260) : 0;
       physics.applyCollisionImpulse(hit.pushVx, hit.pushVy, hit.spinKick, stunSec);
       if (hit.impactSpeed > 42) {
@@ -464,7 +474,8 @@ export function GrandPrixRace({
 
     const loop = new GameLoop(
       (dt) => {
-        if (portraitBlockedRef.current) {
+        // Only freeze solo races when phone is upright; in multiplayer keep AI & clock live!
+        if (!isMultiplayer && portraitBlockedRef.current) {
           audio.update({
             rpm: 0,
             speed: 0,
@@ -480,12 +491,22 @@ export function GrandPrixRace({
         const rawCtrl = input.getInput();
         const rcPre = raceControl.getState();
         const raceHalted = rcPre.finished;
+        const mpMenuActive = isMultiplayer && (pausedRef.current || portraitBlockedRef.current);
 
-        const ctrl =
-          (isMultiplayer && pausedRef.current) || raceHalted
+        // In multiplayer menu: gently coast (never slam brakes or freeze the lobby!)
+        const ctrl = raceHalted
+          ? {
+            throttle: false,
+            brake: Math.abs(physics.speed) > 15,
+            steerLeft: false,
+            steerRight: false,
+            ersBoost: false,
+            pitRequest: false,
+          }
+          : mpMenuActive
             ? {
               throttle: false,
-              brake: Math.abs(physics.speed) > 15,
+              brake: false,
               steerLeft: false,
               steerRight: false,
               ersBoost: false,
@@ -497,10 +518,10 @@ export function GrandPrixRace({
         impactShake = Math.max(0, impactShake - dt * 2.8);
 
         const inPitNow = physics.inPitLane || pitLockedRef.current;
-        if (inPitNow) pitExitGhostUntil = Date.now() + 3500;
+        if (inPitNow || mpMenuActive) pitExitGhostUntil = Date.now() + 3500;
 
         let overlappingAnyCar = false;
-        if (!inPitNow && Date.now() < pitExitGhostUntil) {
+        if (!inPitNow && !mpMenuActive && Date.now() < pitExitGhostUntil) {
           for (const r of remoteRacersRef.current) {
             if (r.id !== "safety-car" && Math.hypot(physics.x - r.x, physics.y - r.y) < 54) {
               overlappingAnyCar = true;
@@ -513,12 +534,11 @@ export function GrandPrixRace({
           }
           if (overlappingAnyCar) pitExitGhostUntil = Date.now() + 800;
         }
-        const playerGhosted = inPitNow || Date.now() < pitExitGhostUntil;
+        const playerGhosted = inPitNow || mpMenuActive || Date.now() < pitExitGhostUntil;
 
         if (!raceHalted) {
           if (raceStarted) weather.step(dt);
 
-          // 1. Player <-> AI OBB Collisions
           const carCollisions = rivals.step(
             physics,
             dt,
@@ -551,7 +571,6 @@ export function GrandPrixRace({
             }
           }
 
-          // 2. Player <-> Remote Friends & Synced AI OBB Collisions
           if (raceStarted && !playerGhosted && !physics.retiredDNF) {
             const nowMs = Date.now();
             for (const remote of remoteRacersRef.current) {
@@ -639,7 +658,7 @@ export function GrandPrixRace({
           } else {
             physics.step(ctrl, rcPre.lap, dt, weather.trackWetness);
 
-            if (isDaily || ghostFrames) {
+            if (isDaily || ghostFramesRef.current) {
               ghostRecorder.record(
                 rcPre.currentLapMs,
                 physics.x,
@@ -1145,7 +1164,8 @@ export function GrandPrixRace({
           impactShake,
           weather.trackWetness
         );
-      }
+      },
+      isMultiplayer
     );
 
     loopRef.current = loop;
@@ -1178,8 +1198,6 @@ export function GrandPrixRace({
     isDaily,
     raceSeed,
     syncedLightsOutAt,
-    restoreState,
-    ghostFrames,
     ghostLabel,
     hudStore,
     onLocalStateEmit,
@@ -1270,7 +1288,6 @@ export function GrandPrixRace({
     >
       <div ref={containerRef} className="h-full w-full" />
 
-      {/* 2px Top Hairline Loading Indicator */}
       {loadProgress < 1 && (
         <div className="pointer-events-none fixed inset-x-0 top-0 z-40 h-0.5 bg-zinc-900">
           <div
@@ -1280,7 +1297,6 @@ export function GrandPrixRace({
         </div>
       )}
 
-      {/* Landscape-Only Lock Screen when Phone is Held Upright in Portrait */}
       {portraitBlocked && (
         <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#08090d]/95 p-6 text-center font-mono">
           <div className="text-4xl text-amber-400">📱↻</div>

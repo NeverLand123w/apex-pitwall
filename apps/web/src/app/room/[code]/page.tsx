@@ -46,6 +46,19 @@ const TEAM_COLORS = [
   { hex: "#ec4899", name: "Magenta" },
 ];
 
+interface LockedRaceSession {
+  raceSeed: number;
+  lightsOutAtLocal: number | null;
+  trackId: CircuitId;
+  totalLaps: number;
+  mandatoryPitStops: number;
+  hostAiCount: number;
+  aiDifficulty: AiDifficultyTier;
+  playerName: string;
+  playerColor: string;
+  gridSlot: number;
+}
+
 function toRemoteRacer(car: RemoteCarBroadcast): RemoteRacerState {
   return {
     id: car.playerId,
@@ -77,6 +90,7 @@ export default function MultiplayerRoomPage({
   const [playerId, setPlayerId] = useState<string>("");
   const [graphicsPreset, setGraphicsPreset] = useState<GraphicsPreset>("MEDIUM");
   const [room, setRoom] = useState<RaceRoomState | null>(null);
+  const [lockedRace, setLockedRace] = useState<LockedRaceSession | null>(null);
   const [restoreState, setRestoreState] = useState<CarNetSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -93,6 +107,37 @@ export default function MultiplayerRoomPage({
     setPlayerId(getTabPlayerId());
     setGraphicsPreset(getSavedGraphicsPreset());
   }, []);
+
+  // Freeze race parameters ONCE per raceSeed so mid-race room:state updates never restart or pause the race!
+  useEffect(() => {
+    if (!room || !playerId) return;
+    if (room.status === "LOBBY") {
+      setLockedRace(null);
+      return;
+    }
+
+    const me = room.players.find((p) => p.id === playerId);
+    if (!me) return;
+
+    const seed = room.raceSeed ?? 1;
+    setLockedRace((prev) => {
+      if (prev && prev.raceSeed === seed) return prev;
+      const serverNow = room.serverTime ?? Date.now();
+      const remainMs = room.lightsOutAt ? Math.max(0, room.lightsOutAt - serverNow) : 0;
+      return {
+        raceSeed: seed,
+        lightsOutAtLocal: room.lightsOutAt ? Date.now() + remainMs : null,
+        trackId: room.settings.trackId,
+        totalLaps: room.settings.totalLaps,
+        mandatoryPitStops: room.settings.mandatoryPitStops,
+        hostAiCount: room.effectiveAiCount,
+        aiDifficulty: room.settings.aiDifficulty,
+        playerName: me.displayName,
+        playerColor: me.color,
+        gridSlot: me.gridSlot,
+      };
+    });
+  }, [room, playerId]);
 
   useEffect(() => {
     if (!playerId) return;
@@ -231,10 +276,10 @@ export default function MultiplayerRoomPage({
     });
   };
 
-  const handleReturnLobby = () => {
+  const handleReturnLobby = useCallback(() => {
     if (!playerId) return;
     getSocket().emit("room:returnLobby", { code: roomCode, playerId });
-  };
+  }, [roomCode, playerId]);
 
   const handleCopyInvite = async () => {
     await navigator.clipboard.writeText(`${window.location.origin}/join/${roomCode}`);
@@ -248,12 +293,7 @@ export default function MultiplayerRoomPage({
     setTimeout(() => setCopiedCode(false), 1800);
   };
 
-  const localLightsOutAt = useMemo(() => {
-    if (room?.status !== "RACING" || !room.lightsOutAt) return null;
-    const serverNow = room.serverTime ?? Date.now();
-    const remainMs = Math.max(0, room.lightsOutAt - serverNow);
-    return Date.now() + remainMs;
-  }, [room?.status, room?.lightsOutAt, room?.serverTime]);
+  const isHost = useMemo(() => Boolean(room && playerId && room.hostId === playerId), [room, playerId]);
 
   if (error && !room) {
     return (
@@ -283,26 +323,26 @@ export default function MultiplayerRoomPage({
   }
 
   const me = room.players.find((p) => p.id === playerId);
-  const isHost = room.hostId === playerId;
   const totalGridCars = room.players.length + room.effectiveAiCount;
   const readyCount = room.players.filter((p) => p.ready || p.id === room.hostId).length;
 
-  if (room.status === "RACING" && me) {
+  if (room.status === "RACING" && lockedRace) {
     return (
       <div className="relative">
         <GrandPrixRace
+          key={lockedRace.raceSeed}
           isMultiplayer
-          raceSeed={room.raceSeed ?? undefined}
-          syncedLightsOutAt={localLightsOutAt}
+          raceSeed={lockedRace.raceSeed}
+          syncedLightsOutAt={lockedRace.lightsOutAtLocal}
           restoreState={restoreState}
-          trackId={room.settings.trackId}
-          totalLaps={room.settings.totalLaps}
-          mandatoryPitStops={room.settings.mandatoryPitStops}
-          aiCount={isHost ? room.effectiveAiCount : 0}
-          aiDifficulty={room.settings.aiDifficulty}
-          playerName={me.displayName}
-          playerColor={me.color}
-          gridSlot={me.gridSlot}
+          trackId={lockedRace.trackId}
+          totalLaps={lockedRace.totalLaps}
+          mandatoryPitStops={lockedRace.mandatoryPitStops}
+          aiCount={isHost ? lockedRace.hostAiCount : 0}
+          aiDifficulty={lockedRace.aiDifficulty}
+          playerName={lockedRace.playerName}
+          playerColor={lockedRace.playerColor}
+          gridSlot={lockedRace.gridSlot}
           remoteRacers={remoteRacers}
           onLocalStateEmit={handleEmitLocalCar}
           onHostAiEmit={isHost ? handleEmitHostAi : undefined}
@@ -330,7 +370,6 @@ export default function MultiplayerRoomPage({
         backgroundSize: "100% 100%, 56px 56px, 56px 56px",
       }}
     >
-      {/* Top Paddock Header */}
       <header className="border-b border-white/10 bg-[#0b0d13]/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
           <div className="flex flex-wrap items-center gap-4">
@@ -408,7 +447,6 @@ export default function MultiplayerRoomPage({
         )}
 
         <div className="grid gap-6 lg:grid-cols-12">
-          {/* LEFT: Starting Grid + Livery Picker */}
           <section className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#11141c]/90 p-5 shadow-xl lg:col-span-4">
             <div>
               <div className="flex items-center justify-between">
@@ -469,7 +507,6 @@ export default function MultiplayerRoomPage({
                 )}
               </div>
 
-              {/* Car Livery Swatches */}
               <div className="mt-5 border-t border-white/10 pt-4">
                 <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-zinc-400">
                   Pick Your Car Color
@@ -513,7 +550,6 @@ export default function MultiplayerRoomPage({
             )}
           </section>
 
-          {/* RIGHT: Circuit Cards + Simple Rules + Launch */}
           <section className="flex flex-col justify-between space-y-5 rounded-2xl border border-white/10 bg-[#11141c]/90 p-5 shadow-xl lg:col-span-8">
             <div className="space-y-5">
               <div className="flex items-center justify-between">
