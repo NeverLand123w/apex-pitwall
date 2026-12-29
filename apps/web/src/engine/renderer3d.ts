@@ -794,14 +794,7 @@ export class RaceRenderer3D {
       let rig = this.rivalRigs.get(r.id);
       if (!rig) {
         const built = this.buildCar(r.color);
-        if (r.name) {
-          const nameplate = createNameplateSprite(r.name, r.color);
-          if (isPortrait) {
-            nameplate.scale.set(22, 5.5, 1);
-            nameplate.position.set(0, 19, 0);
-          }
-          built.root.add(nameplate);
-        }
+        
 
         let scLightBarMat: THREE.MeshStandardMaterial | undefined;
         if (r.id === "safety-car") {

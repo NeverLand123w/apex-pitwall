@@ -103,7 +103,7 @@ export function RaceHudLayer(props: RaceHudLayerProps) {
   const rc = hud.raceControl;
   const canTow = rc.startPhase === "GO" && !props.pitServicing && !rc.finished;
   const activeAlert = deriveAlert(hud, props.pitMenuOpen, props.pitServicing);
-  const useMobileHud = Boolean(props.isTouchDevice);
+  const compact = Boolean(props.isTouchDevice);
 
   const notice: RaceNotice | null = props.pitServicing
     ? null
@@ -144,10 +144,11 @@ export function RaceHudLayer(props: RaceHudLayerProps) {
   return (
     <>
       {rc.startPhase === "GO" && !rc.finished && !hud.retiredDNF && (
-        <ProximityArrows blips={hud.proximityBlips} compact={useMobileHud} />
+        <ProximityArrows blips={hud.proximityBlips} isCompact={compact} />
       )}
 
-      {useMobileHud ? (
+      {compact ? (
+        /* MOBILE LANDSCAPE ULTRA-SLIM HUD (works at 844x390, 932x430, etc. with ZERO clutter!) */
         <div className={`${face.className} tabular-nums text-[#e8ecf1]`}>
           <MobileMicroHud
             hud={hud}
@@ -162,6 +163,7 @@ export function RaceHudLayer(props: RaceHudLayerProps) {
           <MobileMicroMessages hud={hud} notice={notice} />
         </div>
       ) : (
+        /* DESKTOP FULL HUD */
         <div className={`${face.className} tabular-nums text-[#e8ecf1]`}>
           <Tower hud={hud} />
           <Toolbar
@@ -195,14 +197,14 @@ export function RaceHudLayer(props: RaceHudLayerProps) {
         rivals={hud.rivalDots}
         pitBoxPoint={props.personalPitBox}
         mode={props.minimapMode}
-        compactMobile={useMobileHud}
+        isCompact={compact}
         onCycleMode={props.onCycleMinimap}
       />
     </>
   );
 }
 
-/* ---------------- MOBILE LANDSCAPE MICRO FLOATING HUD ---------------- */
+/* ---------------- MOBILE LANDSCAPE ULTRA-COMPACT HUD ---------------- */
 
 function MobileMicroHud({
   hud,
@@ -236,8 +238,8 @@ function MobileMicroHud({
         paddingRight: "max(12px, env(safe-area-inset-right))",
       }}
     >
-      {/* Top-Left: Tiny Position + Lap + Live Lap Time */}
-      <div className="flex items-center gap-2 rounded bg-black/45 px-2.5 py-0.5 text-[11px] ring-1 ring-white/10">
+      {/* Top-Left: Tiny Position, Lap & Lap Time */}
+      <div className="flex items-center gap-1.5 rounded bg-black/45 px-2 py-0.5 text-[11px] ring-1 ring-white/10">
         <span className="font-bold text-white">
           P{hud.position}
           <span className="text-[9px] text-zinc-400">/{hud.totalCars}</span>
@@ -246,23 +248,23 @@ function MobileMicroHud({
         <span className="text-[10px] font-semibold text-zinc-200">
           L{rc.lap}/{rc.totalLaps}
         </span>
-        <span className="text-[10px] text-zinc-400">{formatLapTime(rc.currentLapMs)}</span>
+        <span className="text-zinc-500">•</span>
+        <span className="text-[10px] text-zinc-300">{formatLapTime(rc.currentLapMs)}</span>
         {rc.mandatoryPitStops > 0 && !rc.pitRuleCompliant && (
-          <span className="text-[9px] font-bold text-amber-300">PIT</span>
+          <span className="rounded bg-amber-400/20 px-1 text-[9px] font-bold text-amber-300">
+            PIT
+          </span>
         )}
       </div>
 
-      {/* Top-Center: Compact Speed + Gear + Micro Fuel & ERS Bars */}
+      {/* Top-Center: Micro Speed / Gear / Fuel+ERS Bars */}
       <div className="flex flex-col items-center rounded bg-black/45 px-2.5 py-0.5 ring-1 ring-white/10">
         <div className="flex items-baseline gap-1.5 leading-none">
           <span className="text-[11px] font-bold text-amber-300">G{hud.gear}</span>
           <span className="text-sm font-bold text-white">{hud.speedKmh}</span>
           <span className="text-[9px] text-zinc-400">km/h</span>
-          <span
-            className={`text-[9px] font-bold ${maxWear >= 75 ? "text-red-400" : "text-zinc-400"}`}
-          >
-            {hud.compound[0]}
-            {maxWear}%
+          <span className={`text-[9px] font-bold ${maxWear >= 75 ? "text-red-400" : "text-zinc-400"}`}>
+            {hud.compound[0]}{maxWear}%
           </span>
         </div>
         <div className="mt-0.5 grid w-24 grid-cols-2 gap-1">
@@ -337,7 +339,7 @@ function MobileMicroMessages({ hud, notice }: { hud: HudSnapshot; notice: RaceNo
       {notice && (
         <div
           role="status"
-          className="max-w-[75vw] truncate rounded-full bg-black/60 px-2.5 py-0.5 text-[10px] font-bold tracking-wide ring-1 ring-white/10"
+          className="max-w-[70vw] truncate rounded-full bg-black/60 px-2.5 py-0.5 text-[10px] font-bold tracking-wide ring-1 ring-white/10"
           style={{ color: TONE[notice.tone] }}
         >
           {notice.title}

@@ -27,6 +27,7 @@ import {
   type RenderRival3DState,
 } from "@/engine/renderer3d";
 import { CarPhysics } from "@/engine/carPhysics";
+import { solveCarOBBCollision } from "@/engine/carCollision";
 import { RaceControlController } from "@/engine/raceControl";
 import { RaceAudioEngine } from "@/engine/audio";
 import {
@@ -188,14 +189,12 @@ export function GrandPrixRace({
     [minimapTrack, gridSlot]
   );
 
-  // Mobile detection, horizontal (landscape) lock on phones, and fullscreen tracking
+  // Mobile detection, LANDSCAPE-only enforcement on phones, and fullscreen tracking
   useEffect(() => {
     const touch = isTouchPrimaryDevice();
     setTouchControlsOn(touch);
     setGraphicsPresetState(getSavedGraphicsPreset());
-    if (touch) {
-      setMinimapMode("HIDDEN");
-    }
+    if (touch) setMinimapMode("HIDDEN");
 
     const syncOrientationAndFs = () => {
       setIsFullscreen(isCurrentlyFullscreen());
@@ -222,10 +221,7 @@ export function GrandPrixRace({
   }, []);
 
   const handleForceLandscapeFullscreen = useCallback(() => {
-    void enterMobileFullscreenLandscape().then((fs) => {
-      setIsFullscreen(fs);
-      setPortraitBlocked(isMobilePhone() && window.innerHeight > window.innerWidth);
-    });
+    void enterMobileFullscreenLandscape().then((fs) => setIsFullscreen(fs));
   }, []);
 
   const handleTouchChange = useCallback((partial: Partial<TouchControlState>) => {
@@ -396,24 +392,22 @@ export function GrandPrixRace({
 
     onRegisterGotHitHandler?.((hit) => {
       if (physics.inPitLane || pitLockedRef.current || Date.now() < pitExitGhostUntil) return;
-      physics.vx *= 0.58;
-      physics.vy *= 0.58;
-      physics.applyCollisionImpulse(
-        hit.pushVx,
-        hit.pushVy,
-        hit.spinKick,
-        Math.min(0.75, 0.2 + hit.impactSpeed / 240)
-      );
-      const dmg = physics.applyImpactDamage(hit.impactSpeed, hit.spinKick >= 0 ? 1 : -1);
-      impactShake = Math.min(1, hit.impactSpeed / 120);
-      audio.playCrashImpact(hit.impactSpeed / 180);
-      triggerImpactFlash();
-      if (dmg > 0) {
-        showStewardMessage(
-          `COLLISION WITH ${hit.attackerName.toUpperCase()}`,
-          `Wing +${dmg}% damage!`,
-          "red"
-        );
+      const stunSec = hit.impactSpeed > 85 ? Math.min(0.4, (hit.impactSpeed - 85) / 260) : 0;
+      physics.applyCollisionImpulse(hit.pushVx, hit.pushVy, hit.spinKick, stunSec);
+      if (hit.impactSpeed > 42) {
+        const dmg = physics.applyImpactDamage(hit.impactSpeed, hit.spinKick >= 0 ? 1 : -1);
+        impactShake = Math.min(0.85, hit.impactSpeed / 150);
+        audio.playCrashImpact(hit.impactSpeed / 200);
+        triggerImpactFlash();
+        if (dmg > 0) {
+          showStewardMessage(
+            `COLLISION WITH ${hit.attackerName.toUpperCase()}`,
+            `Wing +${dmg}% damage!`,
+            "red"
+          );
+        }
+      } else if (hit.impactSpeed > 12) {
+        audio.playCrashImpact(0.25);
       }
     });
 
@@ -470,7 +464,6 @@ export function GrandPrixRace({
 
     const loop = new GameLoop(
       (dt) => {
-        // Freeze movement completely when phone is held vertically (portrait)
         if (portraitBlockedRef.current) {
           audio.update({
             rpm: 0,
@@ -509,12 +502,12 @@ export function GrandPrixRace({
         let overlappingAnyCar = false;
         if (!inPitNow && Date.now() < pitExitGhostUntil) {
           for (const r of remoteRacersRef.current) {
-            if (r.id !== "safety-car" && Math.hypot(physics.x - r.x, physics.y - r.y) < 44) {
+            if (r.id !== "safety-car" && Math.hypot(physics.x - r.x, physics.y - r.y) < 54) {
               overlappingAnyCar = true;
             }
           }
           for (const a of rivals.cars) {
-            if (a.pitState === "ON_TRACK" && Math.hypot(physics.x - a.x, physics.y - a.y) < 44) {
+            if (a.pitState === "ON_TRACK" && Math.hypot(physics.x - a.x, physics.y - a.y) < 54) {
               overlappingAnyCar = true;
             }
           }
@@ -525,6 +518,7 @@ export function GrandPrixRace({
         if (!raceHalted) {
           if (raceStarted) weather.step(dt);
 
+          // 1. Player <-> AI OBB Collisions
           const carCollisions = rivals.step(
             physics,
             dt,
@@ -533,91 +527,100 @@ export function GrandPrixRace({
             playerGhosted
           );
           for (const col of carCollisions) {
-            const dmg = physics.applyImpactDamage(col.impactSpeed, Math.random() > 0.5 ? 1 : -1);
-            impactShake = Math.min(1, col.impactSpeed / 120);
-            audio.playCrashImpact(col.impactSpeed / 180);
-            triggerImpactFlash();
+            if (col.impactSpeed > 42) {
+              const dmg = physics.applyImpactDamage(col.impactSpeed, col.sideSign);
+              impactShake = Math.min(0.9, col.impactSpeed / 145);
+              audio.playCrashImpact(col.impactSpeed / 200);
+              triggerImpactFlash();
 
-            if (col.impactSpeed > 135) {
-              raceControl.addStewardPenalty("RC-38", `CAUSING COLLISION (${col.otherName})`, 5);
-              showStewardMessage(
-                "RACE CONTROL: +5s COLLISION PENALTY",
-                `Heavy impact with ${col.otherName} • Wing +${dmg}% damage!`,
-                "red"
-              );
-              if (!isMultiplayer && !isDaily) {
-                const surf = detectSurface(physics.x, physics.y, track, physics.personalPitBox);
-                rivals.deploySafetyCar("MULTI-CAR COLLISION", surf.nearestSampleIndex);
+              if (col.impactSpeed > 135) {
+                raceControl.addStewardPenalty("RC-38", `CAUSING COLLISION (${col.otherName})`, 5);
+                showStewardMessage(
+                  "RACE CONTROL: +5s COLLISION PENALTY",
+                  `Heavy impact with ${col.otherName} • Wing +${dmg}% damage!`,
+                  "red"
+                );
+                if (!isMultiplayer && !isDaily) {
+                  const surf = detectSurface(physics.x, physics.y, track, physics.personalPitBox);
+                  rivals.deploySafetyCar("MULTI-CAR COLLISION", surf.nearestSampleIndex);
+                }
               }
+            } else if (col.impactSpeed > 14) {
+              impactShake = Math.min(0.25, col.impactSpeed / 160);
+              audio.playCrashImpact(0.22);
             }
           }
 
+          // 2. Player <-> Remote Friends & Synced AI OBB Collisions
           if (raceStarted && !playerGhosted && !physics.retiredDNF) {
             const nowMs = Date.now();
             for (const remote of remoteRacersRef.current) {
               if (remote.id === "safety-car" || remote.inPit) continue;
-              const dx = physics.x - remote.x;
-              const dy = physics.y - remote.y;
-              const dist = Math.hypot(dx, dy);
-              const minDist = 31;
+              const contact = solveCarOBBCollision(
+                {
+                  x: physics.x,
+                  y: physics.y,
+                  vx: physics.vx,
+                  vy: physics.vy,
+                  angle: physics.angle,
+                },
+                {
+                  x: remote.x,
+                  y: remote.y,
+                  vx: Math.cos(remote.angle) * remote.speed,
+                  vy: Math.sin(remote.angle) * remote.speed,
+                  angle: remote.angle,
+                }
+              );
 
-              if (dist > 0.05 && dist < minDist) {
-                const nx = dx / dist;
-                const ny = dy / dist;
-                const overlap = minDist - dist;
-
-                physics.x += nx * overlap;
-                physics.y += ny * overlap;
-
-                const rVx = Math.cos(remote.angle) * remote.speed;
-                const rVy = Math.sin(remote.angle) * remote.speed;
-                const relVx = physics.vx - rVx;
-                const relVy = physics.vy - rVy;
-                const closingSpeed = -(relVx * nx + relVy * ny);
-                const impactEnergy = Math.max(closingSpeed, Math.hypot(relVx, relVy) * 0.55);
+              if (contact) {
+                const sep = contact.overlap + 0.25;
+                physics.x += contact.nx * sep;
+                physics.y += contact.ny * sep;
 
                 const prevHit = lastRemoteHitAt.get(remote.id) ?? 0;
-                if (impactEnergy > 16 && nowMs - prevHit > 280) {
+                if (contact.closingSpeed > 8 && nowMs - prevHit > 220) {
                   lastRemoteHitAt.set(remote.id, nowMs);
-
-                  const rightX = -Math.sin(physics.angle);
-                  const rightY = Math.cos(physics.angle);
-                  const sideSign = nx * rightX + ny * rightY >= 0 ? 1 : -1;
-
-                  const bounce = Math.min(250, impactEnergy * 1.05 + 50);
-                  physics.vx *= 0.58;
-                  physics.vy *= 0.58;
+                  const stunSec =
+                    contact.closingSpeed > 85
+                      ? Math.min(0.4, (contact.closingSpeed - 85) / 260)
+                      : 0;
                   physics.applyCollisionImpulse(
-                    nx * bounce,
-                    ny * bounce,
-                    -sideSign * Math.min(5.5, impactEnergy * 0.03),
-                    Math.min(0.65, 0.16 + impactEnergy / 240)
+                    contact.dvAx,
+                    contact.dvAy,
+                    contact.spinA,
+                    stunSec
                   );
-                  const dmg = physics.applyImpactDamage(impactEnergy, sideSign);
-                  impactShake = Math.min(1, impactEnergy / 120);
-                  audio.playCrashImpact(impactEnergy / 180);
-                  triggerImpactFlash();
 
-                  if (impactEnergy > 140) {
-                    raceControl.addStewardPenalty(
-                      "RC-38",
-                      `COLLISION (${remote.name ?? "RIVAL"})`,
-                      5
-                    );
-                    showStewardMessage(
-                      "RACE CONTROL: +5s COLLISION PENALTY",
-                      `Heavy collision with ${remote.name ?? "RIVAL"} • Wing +${dmg}% damage!`,
-                      "red"
-                    );
+                  if (contact.closingSpeed > 42) {
+                    const dmg = physics.applyImpactDamage(contact.closingSpeed, contact.sideSignA);
+                    impactShake = Math.min(0.9, contact.closingSpeed / 145);
+                    audio.playCrashImpact(contact.closingSpeed / 200);
+                    triggerImpactFlash();
+
+                    if (contact.closingSpeed > 135) {
+                      raceControl.addStewardPenalty(
+                        "RC-38",
+                        `COLLISION (${remote.name ?? "RIVAL"})`,
+                        5
+                      );
+                      showStewardMessage(
+                        "RACE CONTROL: +5s COLLISION PENALTY",
+                        `Heavy collision with ${remote.name ?? "RIVAL"} • Wing +${dmg}% damage!`,
+                        "red"
+                      );
+                    }
+                  } else {
+                    audio.playCrashImpact(0.22);
                   }
 
                   onHitRemoteCar?.({
                     targetPlayerId: remote.id,
                     attackerName: playerName,
-                    pushVx: -nx * Math.min(300, impactEnergy * 1.25 + 65),
-                    pushVy: -ny * Math.min(300, impactEnergy * 1.25 + 65),
-                    spinKick: sideSign * Math.min(6.5, 2.0 + impactEnergy * 0.042),
-                    impactSpeed: impactEnergy,
+                    pushVx: contact.dvBx,
+                    pushVy: contact.dvBy,
+                    spinKick: contact.spinB,
+                    impactSpeed: contact.closingSpeed,
                   });
                 }
               }
@@ -843,8 +846,9 @@ export function GrandPrixRace({
             const surf = detectSurface(physics.x, physics.y, track, physics.personalPitBox);
             const n = track.samples.length;
             const rel = (surf.nearestSampleIndex - track.startFinishIndex + n) % n;
-            const progressScore =
-              !rcNow.hasCrossedStartLine && rel > n * 0.5
+            const progressScore = rcNow.finished
+              ? totalLaps * n + (rel < n * 0.5 ? rel : 0)
+              : !rcNow.hasCrossedStartLine && rel > n * 0.5
                 ? rel - n
                 : Math.max(0, rcNow.lap - 1) * n + rel;
 
@@ -899,7 +903,9 @@ export function GrandPrixRace({
             rcNow.pitStopsDone,
             physics.inPitLane,
             rcNow.hasCrossedStartLine,
-            playerName
+            playerName,
+            rcNow.finished,
+            rcNow.penaltySec
           );
           const mergedRaw = [
             ...baseStandings.map((s) => ({
@@ -1264,7 +1270,7 @@ export function GrandPrixRace({
     >
       <div ref={containerRef} className="h-full w-full" />
 
-      {/* Ultra-slim 2px Top Edge Loading Hairline */}
+      {/* 2px Top Hairline Loading Indicator */}
       {loadProgress < 1 && (
         <div className="pointer-events-none fixed inset-x-0 top-0 z-40 h-0.5 bg-zinc-900">
           <div
@@ -1274,22 +1280,22 @@ export function GrandPrixRace({
         </div>
       )}
 
-      {/* Horizontal (Landscape) Lock Overlay when Phone is Held Vertically */}
+      {/* Landscape-Only Lock Screen when Phone is Held Upright in Portrait */}
       {portraitBlocked && (
         <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#08090d]/95 p-6 text-center font-mono">
           <div className="text-4xl text-amber-400">📱↻</div>
           <h2 className="mt-3 text-base font-black uppercase tracking-wider text-white">
-            Rotate Phone Horizontally
+            Landscape Mode Required
           </h2>
           <p className="mt-1.5 max-w-xs text-xs text-zinc-400">
-            APEX PITWALL GP races in horizontal fullscreen mode for wide track vision.
+            Rotate your phone sideways to race in fullscreen landscape.
           </p>
           <button
             type="button"
             onClick={handleForceLandscapeFullscreen}
             className="mt-5 rounded-xl bg-red-600 px-5 py-3 text-xs font-black uppercase tracking-wider text-white shadow-lg shadow-red-600/30 hover:bg-red-500"
           >
-            Enter Landscape Fullscreen →
+            Enter Fullscreen Landscape
           </button>
         </div>
       )}

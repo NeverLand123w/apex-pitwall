@@ -6,7 +6,7 @@ interface FullscreenElement extends HTMLElement {
 }
 
 interface OrientationLockable extends ScreenOrientation {
-  lock?: (orientation: "landscape" | "landscape-primary" | "portrait") => Promise<void>;
+  lock?: (orientation: "portrait" | "landscape" | "landscape-primary") => Promise<void>;
   unlock?: () => void;
 }
 
@@ -23,7 +23,7 @@ export function isCurrentlyFullscreen(): boolean {
   );
 }
 
-/** Enters fullscreen and locks phone to horizontal (landscape) mode (must run on user tap) */
+/** Requests fullscreen and locks orientation to LANDSCAPE (must run inside a tap/click gesture) */
 export async function enterMobileFullscreenLandscape(): Promise<boolean> {
   if (typeof document === "undefined") return false;
   try {
@@ -36,7 +36,7 @@ export async function enterMobileFullscreenLandscape(): Promise<boolean> {
       }
     }
   } catch {
-    // Fallback gracefully on browsers without Fullscreen API (e.g. iOS Safari)
+    // Some mobile browsers (e.g. iOS Safari) restrict fullscreen API — continue gracefully
   }
 
   try {
@@ -45,7 +45,7 @@ export async function enterMobileFullscreenLandscape(): Promise<boolean> {
       await orientation.lock("landscape");
     }
   } catch {
-    // Orientation lock is enforced on Android Chrome; iOS uses the rotate prompt overlay
+    // Orientation lock works in fullscreen on Android Chrome; iOS falls back to rotate prompt
   }
 
   return isCurrentlyFullscreen();

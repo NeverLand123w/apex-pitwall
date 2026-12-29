@@ -12,10 +12,10 @@ export interface ProximityBlip {
 
 interface ProximityArrowsProps {
   blips: ProximityBlip[];
-  compact?: boolean;
+  isCompact?: boolean;
 }
 
-export function ProximityArrows({ blips, compact = false }: ProximityArrowsProps) {
+export function ProximityArrows({ blips, isCompact = false }: ProximityArrowsProps) {
   if (blips.length === 0) return null;
 
   let closestLeft: ProximityBlip | null = null;
@@ -34,12 +34,12 @@ export function ProximityArrows({ blips, compact = false }: ProximityArrowsProps
     }
   }
 
-  if (compact) {
+  if (isCompact) {
     return (
       <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
         {closestLeft && (
           <div
-            className={`absolute top-1/3 left-0 h-24 w-1 rounded-r ${
+            className={`absolute top-1/3 left-0 h-24 w-1.5 rounded-r ${
               closestLeft.dist < 68
                 ? "bg-red-500 shadow-[0_0_12px_#ef4444]"
                 : "bg-amber-400 shadow-[0_0_8px_#facc15]"
@@ -48,7 +48,7 @@ export function ProximityArrows({ blips, compact = false }: ProximityArrowsProps
         )}
         {closestRight && (
           <div
-            className={`absolute top-1/3 right-0 h-24 w-1 rounded-l ${
+            className={`absolute top-1/3 right-0 h-24 w-1.5 rounded-l ${
               closestRight.dist < 68
                 ? "bg-red-500 shadow-[0_0_12px_#ef4444]"
                 : "bg-amber-400 shadow-[0_0_8px_#facc15]"

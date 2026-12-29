@@ -1,6 +1,7 @@
 // apps/web/src/engine/aiRivals.ts
 import { PIT_STOP } from "@apex/shared";
 import type { BuiltTrack } from "./tracks/circuits";
+import { solveCarOBBCollision } from "./carCollision";
 
 export type AiDifficulty = "CLUB" | "PRO" | "ACE";
 export type SafetyCarPhase = "NONE" | "DEPLOYED" | "IN_THIS_LAP";
@@ -25,6 +26,7 @@ export interface AiRivalCar {
   knockVy: number;
   spinVel: number;
   spinRecoveryTimer: number;
+  wetSlipOffset: number;
   retiredDNF: boolean;
 
   sampleIdx: number;
@@ -34,6 +36,7 @@ export interface AiRivalCar {
   currentLaneOffset: number;
   skillFactor: number;
   tyreWear: number;
+  fuelPct: number;
   damage: number;
 
   pitLap: number;
@@ -61,6 +64,7 @@ export interface SafetyCarEntity {
 export interface CarCollisionEvent {
   otherName: string;
   impactSpeed: number;
+  sideSign: number;
 }
 
 export interface RaceStanding {
@@ -242,6 +246,7 @@ export class AiRivalManager {
         knockVy: 0,
         spinVel: 0,
         spinRecoveryTimer: 0,
+        wetSlipOffset: 0,
         retiredDNF: false,
         sampleIdx: startSample,
         lap: 0,
@@ -250,6 +255,7 @@ export class AiRivalManager {
         currentLaneOffset: cfg.laneOffset,
         skillFactor: cfg.skill,
         tyreWear: 0,
+        fuelPct: totalLaps <= 5 ? 100 : 85,
         damage: 0,
         pitLap,
         pitState: "ON_TRACK",
@@ -328,12 +334,12 @@ export class AiRivalManager {
       if (ai.spinRecoveryTimer > 0) {
         ai.spinRecoveryTimer = Math.max(0, ai.spinRecoveryTimer - dt);
         ai.angle += ai.spinVel * dt;
-        ai.spinVel *= Math.exp(-2.2 * dt);
+        ai.spinVel *= Math.exp(-2.6 * dt);
 
         ai.x += ai.knockVx * dt;
         ai.y += ai.knockVy * dt;
-        ai.knockVx *= Math.exp(-2.0 * dt);
-        ai.knockVy *= Math.exp(-2.0 * dt);
+        ai.knockVx *= Math.exp(-2.2 * dt);
+        ai.knockVy *= Math.exp(-2.2 * dt);
         ai.speed = Math.hypot(ai.knockVx, ai.knockVy);
         ai.braking = true;
 
@@ -350,6 +356,7 @@ export class AiRivalManager {
           ai.pitStopsDone += 1;
           ai.servicedThisVisit = true;
           ai.tyreWear = 0;
+          ai.fuelPct = 100;
           ai.damage = 0;
           ai.onWetTyres = trackWetness > 0.22;
           ai.pitState = "PIT_LANE";
@@ -362,14 +369,21 @@ export class AiRivalManager {
       }
 
       if (ai.pitState === "PIT_LANE") {
-        // Check arrival at pit box directly BEFORE advancing pit waypoints
         const distToBox = Math.hypot(
           this.track.pitBoxPoint.x - ai.x,
           this.track.pitBoxPoint.y - ai.y
         );
         if (!ai.servicedThisVisit && distToBox < 46) {
+          // Exact same pit-stop duration formula as the player (jack + tyres + refuel + repair + crew reaction)
+          const fuelMissingPct = Math.max(0, 100 - ai.fuelPct);
+          const jackSec = 0.6;
+          const tyreSec = 2.2;
+          const refuelSec = fuelMissingPct * 0.045;
+          const repairSec = ai.damage * 0.08;
+          const crewReactionSec = 0.7 + Math.random() * 0.6;
+
           ai.pitState = "IN_BOX";
-          ai.pitBoxTimer = 2.2 + ai.damage * 0.04;
+          ai.pitBoxTimer = jackSec + tyreSec + refuelSec + repairSec + crewReactionSec;
           ai.speed = 0;
           continue;
         }
@@ -444,12 +458,18 @@ export class AiRivalManager {
             : nextRel
           : (ai.lap - 1) * n + nextRel;
 
+      // Burn fuel at the same proportional rate as the player (~17-20% per lap on sprint tank)
+      const fuelBurnPerSec = (0.34 + (ai.ersActive ? 0.06 : 0)) * (ai.speed / 460);
+      ai.fuelPct = Math.max(0, ai.fuelPct - fuelBurnPerSec * dt);
+
       const needsMandatoryPit =
         ai.pitStopsDone < this.mandatoryPitStops && ai.lap >= ai.pitLap;
-      const needsWetSwap = trackWetness > 0.28 && !ai.onWetTyres;
+      const needsWetSwap = trackWetness > 0.24 && !ai.onWetTyres;
       const needsDrySwap = trackWetness < 0.1 && ai.onWetTyres;
+      const needsFuel = ai.fuelPct <= 18;
       const wantsPit =
         needsMandatoryPit ||
+        needsFuel ||
         (scActive && ai.lap >= 1 && ai.tyreWear > 22 && ai.pitStopsDone === 0) ||
         ai.tyreWear >= 74 ||
         ai.damage >= 35 ||
@@ -475,15 +495,26 @@ export class AiRivalManager {
           signedUpcomingCurv = c;
         }
       }
+      const curSample = samples[bestIdx];
+      const curCurv = curSample.curvature;
       const inCornerZone = maxCurv >= 0.022;
       const maxOffset = this.track.data.trackWidth * 0.36;
+
+      // Rain slicks severity (0 when dry or on WET tyres, 0..1 on slicks in rain)
+      const slickWetSeverity = ai.onWetTyres ? 0 : trackWetness;
+
+      // In rain on slicks, AI cars visibly understeer wide toward the outside of corners!
+      const wetUndersteerWide =
+        slickWetSeverity > 0.18 && Math.abs(curCurv) > 0.018
+          ? -Math.sign(curCurv) * slickWetSeverity * maxOffset * 0.95
+          : 0;
 
       const apexOffset =
         Math.abs(signedUpcomingCurv) > 0.018
           ? Math.sign(signedUpcomingCurv) * maxOffset * 0.72
           : ai.laneOffset * 0.55;
 
-      let desiredOffset = apexOffset;
+      let desiredOffset = apexOffset + wetUndersteerWide;
       let speedCapFromTraffic = Infinity;
       let inSlipstream = false;
 
@@ -514,43 +545,43 @@ export class AiRivalManager {
           desiredOffset = Math.sign(signedUpcomingCurv || 1) * maxOffset * 0.78;
         }
 
-        if (forwardDist > -54 && forwardDist < 54 && Math.abs(sideDist) < 56) {
+        if (forwardDist > -58 && forwardDist < 58 && Math.abs(sideDist) < 52) {
           desiredOffset = sideDist >= 0 ? -maxOffset * 0.85 : maxOffset * 0.85;
-          if (Math.abs(sideDist) < 36 && forwardDist > -5 && inCornerZone) {
+          if (Math.abs(sideDist) < 34 && forwardDist > -5 && inCornerZone) {
             speedCapFromTraffic = Math.min(speedCapFromTraffic, other.speed * 0.94);
           }
           continue;
         }
 
-        if (forwardDist >= 40 && forwardDist < 220 && Math.abs(sideDist) < 42) {
-          if (!inCornerZone && !scActive && forwardDist > 65 && Math.abs(sideDist) < 24) {
+        if (forwardDist >= 52 && forwardDist < 225 && Math.abs(sideDist) < 40) {
+          if (!inCornerZone && !scActive && forwardDist > 75 && Math.abs(sideDist) < 22) {
             inSlipstream = true;
           }
 
           if (scActive || other.isSC) {
-            const scGapCap = other.speed - Math.max(0, (95 - forwardDist) * 2.2);
+            const scGapCap = other.speed - Math.max(0, (105 - forwardDist) * 2.2);
             speedCapFromTraffic = Math.min(speedCapFromTraffic, Math.max(60, scGapCap));
           } else if (inCornerZone) {
             const safeFollowSpeed =
-              forwardDist < 85
+              forwardDist < 95
                 ? other.speed * 0.85
-                : other.speed + (forwardDist - 85) * 1.1;
+                : other.speed + (forwardDist - 95) * 1.1;
             speedCapFromTraffic = Math.min(speedCapFromTraffic, Math.max(50, safeFollowSpeed));
           } else {
             desiredOffset = sideDist >= 0 ? -maxOffset * 0.85 : maxOffset * 0.85;
-            if (Math.abs(sideDist) < 28 && forwardDist < 125) {
+            if (Math.abs(sideDist) < 26 && forwardDist < 130) {
               const brakeCap =
-                forwardDist < 70
+                forwardDist < 80
                   ? other.speed * 0.86
-                  : other.speed + (forwardDist - 70) * 1.3;
+                  : other.speed + (forwardDist - 80) * 1.3;
               speedCapFromTraffic = Math.min(speedCapFromTraffic, Math.max(55, brakeCap));
             }
           }
         }
       }
 
-      const clampedDesired = Math.max(-maxOffset, Math.min(maxOffset, desiredOffset));
-      ai.currentLaneOffset += (clampedDesired - ai.currentLaneOffset) * Math.min(1, 3.8 * dt);
+      const clampedDesired = Math.max(-maxOffset * 1.15, Math.min(maxOffset * 1.15, desiredOffset));
+      ai.currentLaneOffset += (clampedDesired - ai.currentLaneOffset) * Math.min(1, 3.6 * dt);
 
       const lookSamples = Math.max(5, Math.min(12, Math.round(ai.speed / 54)));
       const targetSample = samples[(bestIdx + lookSamples) % n];
@@ -559,8 +590,38 @@ export class AiRivalManager {
 
       const desiredAngle = Math.atan2(ty - ai.y, tx - ai.x);
       const angleDiff = shortestAngleDelta(ai.angle, desiredAngle);
-      ai.steerAngle = Math.max(-0.55, Math.min(0.55, angleDiff * 1.4));
-      ai.angle += Math.max(-3.6, Math.min(3.6, angleDiff * 6.5)) * dt;
+
+      // Visible fishtail / slip wobble when AI is caught out on slicks in wet conditions
+      if (slickWetSeverity > 0.2 && ai.speed > 170) {
+        const slipTarget =
+          Math.abs(curCurv) > 0.016
+            ? -Math.sign(curCurv) * slickWetSeverity * 0.28 * Math.sin(this.raceElapsedSec * 5.2 + ai.skillFactor * 40)
+            : 0;
+        ai.wetSlipOffset += (slipTarget - ai.wetSlipOffset) * Math.min(1, 4.5 * dt);
+
+        // Push AI physically outward (real lateral hydroplaning slide!)
+        if (Math.abs(curCurv) > 0.022 && ai.speed > 210) {
+          const outDir = -Math.sign(curCurv);
+          const slideForce = slickWetSeverity * Math.abs(curCurv) * ai.speed * 11.5;
+          ai.knockVx += curSample.nx * outDir * slideForce * dt;
+          ai.knockVy += curSample.ny * outDir * slideForce * dt;
+
+          // Genuine hydroplane spinout risk if AI pushes hard on slicks in heavy rain!
+          if (slickWetSeverity > 0.48 && ai.speed > 255 && Math.random() < slickWetSeverity * 0.45 * dt) {
+            ai.spinVel = outDir * (3.2 + Math.random() * 2.2);
+            ai.spinRecoveryTimer = 1.0 + Math.random() * 0.65;
+            ai.knockVx = Math.cos(ai.angle) * ai.speed * 0.72 + curSample.nx * outDir * 95;
+            ai.knockVy = Math.sin(ai.angle) * ai.speed * 0.72 + curSample.ny * outDir * 95;
+          }
+        }
+      } else {
+        ai.wetSlipOffset *= Math.exp(-6 * dt);
+      }
+
+      const wetSteerDamp = 1 - slickWetSeverity * 0.38;
+      ai.steerAngle = Math.max(-0.55, Math.min(0.55, (angleDiff - ai.wetSlipOffset) * 1.4));
+      ai.angle +=
+        Math.max(-3.6, Math.min(3.6, angleDiff * 6.5 * wetSteerDamp + ai.wetSlipOffset * 2.2)) * dt;
 
       const ds = Math.max(
         10,
@@ -569,9 +630,11 @@ export class AiRivalManager {
           samples[(bestIdx + 1) % n].y - samples[bestIdx].y
         )
       );
+
+      // Fair wet grip penalty matching player's physics (64% grip loss on slicks at 100% wet!)
       const wetGripMult = ai.onWetTyres
-        ? 0.92 + trackWetness * 0.06
-        : 1 - trackWetness * 0.36;
+        ? 0.9 + trackWetness * 0.08
+        : Math.max(0.34, 1 - trackWetness * 0.64);
       const geomKappa = maxCurv / ds;
       const cornerLimitSpeed =
         geomKappa > 0.0005
@@ -580,15 +643,18 @@ export class AiRivalManager {
 
       ai.tyreWear = Math.min(
         92,
-        ai.tyreWear + (ai.onWetTyres && trackWetness < 0.12 ? 0.36 : 0.18) * dt
+        ai.tyreWear + (ai.onWetTyres && trackWetness < 0.12 ? 0.38 : 0.2) * dt
       );
-      const wearMult = 1 - (ai.tyreWear / 100) * 0.08;
+      const wearMult = 1 - (ai.tyreWear / 100) * 0.1;
       const dmgMult = 1 - (ai.damage / 100) * 0.52;
+      const outOfFuelMult = ai.fuelPct <= 0 ? 0.35 : 1.0;
 
       ai.ersActive =
         !scActive &&
         !inCornerZone &&
+        slickWetSeverity < 0.25 &&
         ai.damage < 25 &&
+        ai.fuelPct > 5 &&
         speedCapFromTraffic === Infinity &&
         ai.speed > diffCfg.top * 0.74;
       const boostMult = (ai.ersActive ? 1.06 : 1.0) * (inSlipstream ? 1.05 : 1.0);
@@ -598,83 +664,131 @@ export class AiRivalManager {
         ai.skillFactor *
         wearMult *
         dmgMult *
-        (ai.onWetTyres ? 0.96 : 1 - trackWetness * 0.14);
+        outOfFuelMult *
+        (ai.onWetTyres ? 0.95 : 1 - trackWetness * 0.22);
 
       if (scActive) targetSpeed = Math.min(targetSpeed, 265);
       targetSpeed = Math.min(targetSpeed, speedCapFromTraffic);
 
+      // Fair wet traction & braking reduction on slicks (longer braking zones in rain!)
+      const wetAccelMult = 1 - slickWetSeverity * 0.38;
+      const wetBrakeMult = 1 - slickWetSeverity * 0.52;
+
       if (ai.speed < targetSpeed) {
-        ai.speed = Math.min(targetSpeed, ai.speed + diffCfg.accel * startLaunchMult * dt);
+        ai.speed = Math.min(
+          targetSpeed,
+          ai.speed + diffCfg.accel * startLaunchMult * wetAccelMult * dt
+        );
         ai.braking = false;
       } else {
-        ai.speed = Math.max(targetSpeed, ai.speed - 680 * dt);
+        ai.speed = Math.max(targetSpeed, ai.speed - 660 * wetBrakeMult * dt);
         ai.braking = ai.speed - targetSpeed > 20;
       }
 
-      ai.knockVx *= Math.exp(-5 * dt);
-      ai.knockVy *= Math.exp(-5 * dt);
+      const knockDamp = slickWetSeverity > 0.2 ? 2.4 : 5.0;
+      ai.knockVx *= Math.exp(-knockDamp * dt);
+      ai.knockVy *= Math.exp(-knockDamp * dt);
       ai.x += (Math.cos(ai.angle) * ai.speed + ai.knockVx) * dt;
       ai.y += (Math.sin(ai.angle) * ai.speed + ai.knockVy) * dt;
+      this.clampAiToBarrier(ai);
 
-      const dx = player.x - ai.x;
-      const dy = player.y - ai.y;
-      const dist = Math.hypot(dx, dy);
-      const minDist = 31;
-
-      if (!playerGhosted && dist > 0.1 && dist < minDist) {
-        const nx = dx / dist;
-        const ny = dy / dist;
-        const overlap = minDist - dist;
-
-        player.x += nx * overlap * 0.55;
-        player.y += ny * overlap * 0.55;
-        ai.x -= nx * overlap * 0.55;
-        ai.y -= ny * overlap * 0.55;
-
+      // Exact OBB Hull-to-Hull Collision (Player <-> AI)
+      if (!playerGhosted) {
         const aiVx = Math.cos(ai.angle) * ai.speed + ai.knockVx;
         const aiVy = Math.sin(ai.angle) * ai.speed + ai.knockVy;
-        const relVx = player.vx - aiVx;
-        const relVy = player.vy - aiVy;
 
-        const closingSpeed = -(relVx * nx + relVy * ny);
-        const totalRelSpeed = Math.hypot(relVx, relVy);
-        const impactEnergy = Math.max(closingSpeed, totalRelSpeed * 0.55);
-
-        if (impactEnergy > 14) {
-          const aiRightX = -Math.sin(ai.angle);
-          const aiRightY = Math.cos(ai.angle);
-          const hitSide = nx * aiRightX + ny * aiRightY >= 0 ? -1 : 1;
-
-          const sideLaunch = Math.min(340, impactEnergy * 1.4 + 95);
-          const aiFwdKeep = Math.max(0.2, 0.58 - impactEnergy / 360);
-          ai.knockVx = Math.cos(ai.angle) * ai.speed * aiFwdKeep + aiRightX * hitSide * sideLaunch;
-          ai.knockVy = Math.sin(ai.angle) * ai.speed * aiFwdKeep + aiRightY * hitSide * sideLaunch;
-          ai.speed = Math.hypot(ai.knockVx, ai.knockVy);
-
-          if (impactEnergy > 24) {
-            ai.spinVel = hitSide * Math.min(9.5, 2.8 + impactEnergy * 0.055);
-            ai.spinRecoveryTimer = Math.min(2.6, 0.95 + impactEnergy / 110);
+        const contact = solveCarOBBCollision(
+          {
+            x: player.x,
+            y: player.y,
+            vx: player.vx,
+            vy: player.vy,
+            angle: player.angle,
+          },
+          {
+            x: ai.x,
+            y: ai.y,
+            vx: aiVx,
+            vy: aiVy,
+            angle: ai.angle,
           }
+        );
 
-          ai.damage = Math.min(100, ai.damage + Math.max(8, (impactEnergy - 12) * 0.58));
-          if (ai.damage >= 100) ai.retiredDNF = true;
+        if (contact) {
+          const sep = contact.overlap + 0.25;
+          player.x += contact.nx * sep * 0.52;
+          player.y += contact.ny * sep * 0.52;
+          ai.x -= contact.nx * sep * 0.48;
+          ai.y -= contact.ny * sep * 0.48;
 
-          const playerBounce = Math.min(260, impactEnergy * 1.05 + 50);
-          player.vx *= 0.58;
-          player.vy *= 0.58;
-          if (player.applyCollisionImpulse) {
-            player.applyCollisionImpulse(
-              nx * playerBounce,
-              ny * playerBounce,
-              -hitSide * Math.min(5.8, impactEnergy * 0.032),
-              Math.min(0.7, 0.16 + impactEnergy / 250)
-            );
-          } else {
-            player.vx += nx * playerBounce;
-            player.vy += ny * playerBounce;
+          if (contact.closingSpeed > 6) {
+            const stunSec =
+              contact.closingSpeed > 85 ? Math.min(0.42, (contact.closingSpeed - 85) / 260) : 0;
+            if (player.applyCollisionImpulse) {
+              player.applyCollisionImpulse(contact.dvAx, contact.dvAy, contact.spinA, stunSec);
+            } else {
+              player.vx += contact.dvAx;
+              player.vy += contact.dvAy;
+            }
+
+            const newAiVx = aiVx + contact.dvBx;
+            const newAiVy = aiVy + contact.dvBy;
+            const aiFwd = newAiVx * Math.cos(ai.angle) + newAiVy * Math.sin(ai.angle);
+            ai.speed = Math.max(0, aiFwd);
+            ai.knockVx = newAiVx - Math.cos(ai.angle) * ai.speed;
+            ai.knockVy = newAiVy - Math.sin(ai.angle) * ai.speed;
+
+            if (contact.closingSpeed > 85 && Math.abs(contact.spinB) > 0.6) {
+              ai.spinVel = contact.spinB * 1.4;
+              ai.spinRecoveryTimer = Math.min(1.6, 0.45 + (contact.closingSpeed - 85) / 150);
+              ai.knockVx = newAiVx;
+              ai.knockVy = newAiVy;
+            }
+
+            if (contact.closingSpeed > 42) {
+              ai.damage = Math.min(100, ai.damage + (contact.closingSpeed - 42) * 0.45);
+              if (ai.damage >= 100) ai.retiredDNF = true;
+            }
+
+            collisions.push({
+              otherName: ai.name,
+              impactSpeed: contact.closingSpeed,
+              sideSign: contact.sideSignA,
+            });
           }
+        }
+      }
+    }
 
-          collisions.push({ otherName: ai.name, impactSpeed: impactEnergy });
+    // Light OBB separation between AI <-> AI
+    for (let i = 0; i < this.cars.length; i++) {
+      const a = this.cars[i];
+      if (a.pitState !== "ON_TRACK") continue;
+      for (let j = i + 1; j < this.cars.length; j++) {
+        const b = this.cars[j];
+        if (b.pitState !== "ON_TRACK") continue;
+        const contact = solveCarOBBCollision(
+          {
+            x: a.x,
+            y: a.y,
+            vx: Math.cos(a.angle) * a.speed,
+            vy: Math.sin(a.angle) * a.speed,
+            angle: a.angle,
+          },
+          {
+            x: b.x,
+            y: b.y,
+            vx: Math.cos(b.angle) * b.speed,
+            vy: Math.sin(b.angle) * b.speed,
+            angle: b.angle,
+          }
+        );
+        if (contact) {
+          const sep = contact.overlap * 0.5 + 0.15;
+          a.x += contact.nx * sep;
+          a.y += contact.ny * sep;
+          b.x -= contact.nx * sep;
+          b.y -= contact.ny * sep;
         }
       }
     }
@@ -758,14 +872,24 @@ export class AiRivalManager {
     playerPitStopsDone: number,
     playerInPit: boolean,
     playerHasCrossedStart: boolean,
-    playerName = "YOU"
+    playerName = "YOU",
+    playerFinished = false,
+    playerPenaltySec = 0
   ): RaceStanding[] {
     const n = this.sampleCount;
+    const avgUnitsPerSample = this.track.totalLength / Math.max(1, n);
     const playerRel = (playerNearestSample - this.track.startFinishIndex + n) % n;
-    const playerScore =
-      !playerHasCrossedStart && playerRel > n * 0.5
+
+    const rawPlayerScore = playerFinished
+      ? this.totalLaps * n + (playerRel < n * 0.5 ? playerRel : 0)
+      : !playerHasCrossedStart && playerRel > n * 0.5
         ? playerRel - n
         : Math.max(0, playerLap - 1) * n + playerRel;
+
+    const penaltySamples = playerFinished
+      ? (playerPenaltySec * 460) / Math.max(1, avgUnitsPerSample)
+      : 0;
+    const playerScore = rawPlayerScore - penaltySamples;
 
     const list = [
       {
@@ -792,7 +916,6 @@ export class AiRivalManager {
 
     list.sort((a, b) => b.progressScore - a.progressScore);
     const leaderScore = list[0]?.progressScore ?? 0;
-    const avgUnitsPerSample = this.track.totalLength / Math.max(1, n);
 
     return list.map((entry, idx) => {
       const distBehind = Math.max(0, (leaderScore - entry.progressScore) * avgUnitsPerSample);

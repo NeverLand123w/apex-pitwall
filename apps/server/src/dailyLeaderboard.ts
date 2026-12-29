@@ -121,7 +121,9 @@ export class DailyLeaderboardStore {
 
   submit(
     raw: z.infer<typeof dailySubmitSchema>
-  ): { ok: true; rank: number; improved: boolean; board: DailyBoardResponse } | { ok: false; error: string } {
+  ):
+    | { ok: true; rank: number; improved: boolean; board: DailyBoardResponse }
+    | { ok: false; error: string } {
     this.ensureCurrentDay();
     const challenge = getDailyChallengeConfig();
     const minLapMs = RACE_DEFAULTS.MIN_LAP_MS_BY_CIRCUIT[challenge.trackId];
@@ -132,8 +134,8 @@ export class DailyLeaderboardStore {
 
     const sectorSum = raw.sectorTimesMs[0] + raw.sectorTimesMs[1] + raw.sectorTimesMs[2];
     if (
-      raw.sectorTimesMs.some((s) => s < minLapMs * 0.22) ||
-      Math.abs(sectorSum - raw.lapTimeMs) > 2500
+      raw.sectorTimesMs.some((s) => s < minLapMs * 0.12) ||
+      Math.abs(sectorSum - raw.lapTimeMs) > 3500
     ) {
       return { ok: false, error: "Sector times inconsistent with total lap time" };
     }

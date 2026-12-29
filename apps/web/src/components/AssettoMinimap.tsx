@@ -24,6 +24,7 @@ interface AssettoMinimapProps {
   rivals: MinimapDot[];
   pitBoxPoint?: { x: number; y: number };
   mode: MinimapMode;
+  isCompact?: boolean;
   onCycleMode: () => void;
 }
 
@@ -37,6 +38,7 @@ export function AssettoMinimap({
   rivals,
   pitBoxPoint,
   mode,
+  isCompact = false,
   onCycleMode,
 }: AssettoMinimapProps) {
   const [zoomSpan, setZoomSpan] = useState(1250);
@@ -94,12 +96,15 @@ export function AssettoMinimap({
     return { label: "FLAT OUT ↑", tone: "text-zinc-400" };
   }, [track, nearestSampleIndex]);
 
+  // Keep mobile screen completely unobstructed
+  if (isCompact) return null;
+
   if (mode === "HIDDEN") {
     return (
       <button
         onMouseDown={(e) => e.preventDefault()}
         onClick={onCycleMode}
-        className="hidden md:block absolute bottom-4 left-4 z-20 rounded-md bg-[#12161c]/90 px-3 py-1.5 font-mono text-[11px] font-bold text-zinc-300 ring-1 ring-white/10 hover:text-white"
+        className="absolute bottom-4 left-4 z-20 rounded-md bg-[#12161c]/90 px-3 py-1.5 font-mono text-[11px] font-bold text-zinc-300 ring-1 ring-white/10 hover:text-white"
       >
         MAP OFF (N)
       </button>
@@ -110,7 +115,7 @@ export function AssettoMinimap({
   const followViewBox = `${-zoomSpan} ${-zoomSpan * 1.15} ${zoomSpan * 2} ${zoomSpan * 1.75}`;
 
   return (
-    <div className="hidden md:block absolute bottom-4 left-4 z-20 w-60 overflow-hidden rounded-md bg-[#12161c]/90 font-mono shadow-2xl ring-1 ring-white/10">
+    <div className="absolute bottom-4 left-4 z-20 w-60 overflow-hidden rounded-md bg-[#12161c]/90 font-mono shadow-2xl ring-1 ring-white/10">
       <div className="flex items-center justify-between border-b border-white/10 px-2.5 py-1.5 text-[10px]">
         <button
           onMouseDown={(e) => e.preventDefault()}

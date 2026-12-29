@@ -151,7 +151,6 @@ export class RaceControlController {
     this.state = this.makeInitialState(totalLaps, mandatoryPitStops, startingCompound);
   }
 
-  /** Pit rule: 2 compounds required for mandatory stops unless WET tyres were fitted */
   recordPitStop(newCompound: TyreCompound): void {
     this.state.pitStopsDone += 1;
     if (!this.state.compoundsUsed.includes(newCompound)) {
@@ -168,7 +167,6 @@ export class RaceControlController {
     this.state.currentLapInvalidated = true;
   }
 
-  /** Track Limits: Strike 3 = Warning Flag, Strike 4 = +5s, Strike 5+ = +10s */
   recordTrackLimitStrike(): {
     strikes: number;
     warningFlag: boolean;
@@ -256,7 +254,9 @@ export class RaceControlController {
     if (expectedIdx === 0 && !this.state.hasCrossedStartLine) {
       this.state.hasCrossedStartLine = true;
       this.state.nextCheckpoint = 1;
-      this.sectorStartMs = this.state.currentLapMs;
+      // Reset Lap 1 timer cleanly on crossing the line so S1 + S2 + S3 === lapTimeMs exactly!
+      this.state.currentLapMs = 0;
+      this.sectorStartMs = 0;
       return null;
     }
 
