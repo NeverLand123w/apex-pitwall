@@ -1,4 +1,3 @@
-// apps/web/src/engine/renderer3d.ts
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RGBELoader } from "three/examples/jsm/loaders/RGBELoader.js";
@@ -117,6 +116,9 @@ export class RaceRenderer3D {
   private graphicsPreset: GraphicsPreset = "MEDIUM";
   private loadedAsphaltNormal: THREE.Texture | null = null;
   private loadedGrassNormal: THREE.Texture | null = null;
+  private treeInstances: THREE.InstancedMesh | null = null;
+  private fullTreeCount = 0;
+  private lineColorFrameCounter = 0;
   private handleContextLost?: (e: Event) => void;
   private handleContextRestored?: () => void;
 
@@ -176,16 +178,20 @@ export class RaceRenderer3D {
     const w = container.clientWidth || window.innerWidth;
     const h = Math.max(container.clientHeight || window.innerHeight, 1);
     this.graphicsPreset = initialPreset;
+    const presetCfg = GRAPHICS_PRESETS[initialPreset];
 
     this.cloudSprayTex = createCloudSprayTexture();
     this.crowdTexture = createCrowdTexture();
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: initialPreset !== "LOW",
       powerPreference: "high-performance",
     });
-    const presetCfg = GRAPHICS_PRESETS[initialPreset];
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, presetCfg.maxDpr));
+    const dpr =
+      initialPreset === "LOW" && (window.devicePixelRatio || 1) >= 2
+        ? 0.85
+        : Math.min(window.devicePixelRatio || 1, presetCfg.maxDpr);
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = presetCfg.shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -311,10 +317,21 @@ export class RaceRenderer3D {
   setGraphicsPreset(preset: GraphicsPreset): void {
     this.graphicsPreset = preset;
     const cfg = GRAPHICS_PRESETS[preset];
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cfg.maxDpr));
+    const dpr =
+      preset === "LOW" && (window.devicePixelRatio || 1) >= 2
+        ? 0.85
+        : Math.min(window.devicePixelRatio || 1, cfg.maxDpr);
+
+    this.renderer.setPixelRatio(dpr);
     this.renderer.shadowMap.enabled = cfg.shadows;
     this.sunLight.castShadow = cfg.shadows;
     this.bloomPass.enabled = cfg.bloom;
+
+    // Trim alpha-tested tree overdraw massively in LOW preset for smooth mobile FPS
+    if (this.treeInstances) {
+      this.treeInstances.count =
+        preset === "LOW" ? Math.min(80, this.fullTreeCount) : this.fullTreeCount;
+    }
 
     if (this.trackAsphaltMat) {
       this.trackAsphaltMat.normalMap = cfg.normalMaps ? this.loadedAsphaltNormal : null;
@@ -326,6 +343,7 @@ export class RaceRenderer3D {
     }
     if (!cfg.rainVisible) {
       this.rainPoints.visible = false;
+      this.spraySystem.group.visible = false;
     }
   }
 
@@ -375,24 +393,29 @@ export class RaceRenderer3D {
       );
     };
 
-    const rgbeLoader = new RGBELoader();
-    rgbeLoader.load(
-      ASSET_PATHS.HDR_SKY,
-      (hdrTex) => {
-        if (this.disposed) {
-          hdrTex.dispose();
-          return;
-        }
-        hdrTex.mapping = THREE.EquirectangularReflectionMapping;
-        this.scene.environment = hdrTex;
-        this.scene.background = hdrTex;
-        this.skyDomeMesh.visible = false;
-        this.hasRealHdrSky = true;
-        stepDone("Loaded sky lighting");
-      },
-      undefined,
-      () => stepDone("Using procedural sky")
-    );
+    // Skip heavy 5MB HDR download on LOW preset (uses fast procedural sky shader!)
+    if (this.graphicsPreset === "LOW") {
+      stepDone("Fast sky enabled");
+    } else {
+      const rgbeLoader = new RGBELoader();
+      rgbeLoader.load(
+        ASSET_PATHS.HDR_SKY,
+        (hdrTex) => {
+          if (this.disposed) {
+            hdrTex.dispose();
+            return;
+          }
+          hdrTex.mapping = THREE.EquirectangularReflectionMapping;
+          this.scene.environment = hdrTex;
+          this.scene.background = hdrTex;
+          this.skyDomeMesh.visible = false;
+          this.hasRealHdrSky = true;
+          stepDone("Loaded sky lighting");
+        },
+        undefined,
+        () => stepDone("Using procedural sky")
+      );
+    }
 
     const gltfLoader = new GLTFLoader();
     const attachGlb = (scene: THREE.Group) => {
@@ -434,7 +457,7 @@ export class RaceRenderer3D {
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;
       tex.repeat.set(1, 1);
-      tex.anisotropy = 8;
+      tex.anisotropy = this.graphicsPreset === "LOW" ? 2 : 8;
       if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
     };
 
@@ -478,7 +501,7 @@ export class RaceRenderer3D {
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.RepeatWrapping;
         tex.repeat.set(180, 180);
-        tex.anisotropy = 4;
+        tex.anisotropy = this.graphicsPreset === "LOW" ? 1 : 4;
         if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
       };
 
@@ -584,7 +607,7 @@ export class RaceRenderer3D {
       `,
     });
 
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(9200, 24, 16), mat);
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(9200, 20, 12), mat);
     return { mesh, mat };
   }
 
@@ -639,6 +662,8 @@ export class RaceRenderer3D {
     impactShake = 0,
     trackWetness = 0
   ): void {
+    const isLow = this.graphicsPreset === "LOW";
+
     this.carGroup.position.set(car.x, 0.28, car.y);
     this.carGroup.rotation.y = -car.angle;
 
@@ -669,7 +694,7 @@ export class RaceRenderer3D {
     this.frontWingMesh.rotation.z = wingDmg >= 30 ? -0.18 : 0;
 
     const bodyDmg = car.chassisDamage ?? 0;
-    this.smokeSprite.visible = bodyDmg >= 40;
+    this.smokeSprite.visible = !isLow && bodyDmg >= 40;
     if (this.smokeSprite.visible) {
       const puff = (performance.now() * 0.0025) % 1;
       const s = 14 + puff * 22;
@@ -678,10 +703,17 @@ export class RaceRenderer3D {
       (this.smokeSprite.material as THREE.SpriteMaterial).opacity = (1 - puff) * 0.52;
     }
 
-    updateRealisticSpray(this.spraySystem, car.speed, trackWetness, dt);
+    if (isLow) {
+      this.spraySystem.group.visible = false;
+    } else {
+      updateRealisticSpray(this.spraySystem, car.speed, trackWetness, dt);
+    }
 
+    // Throttle racing-line color buffer upload to ~10 Hz (saves huge mobile GPU bandwidth)
     const absSpeed = Math.abs(car.speed);
-    if (this.racingLineVisible && this.racingLineMesh) {
+    this.lineColorFrameCounter++;
+    if (this.racingLineVisible && this.racingLineMesh && this.lineColorFrameCounter >= 6) {
+      this.lineColorFrameCounter = 0;
       this.updateDynamicRacingLineColors(absSpeed, trackWetness);
     }
 
@@ -829,14 +861,20 @@ export class RaceRenderer3D {
       for (const dm of rig.brakeDiscMats) {
         dm.emissiveIntensity = r.braking && Math.abs(r.speed) > 90 ? 2.6 : 0;
       }
-      updateRealisticSpray(rig.spraySystem, r.speed, trackWetness, dt);
+
+      if (isLow) {
+        rig.spraySystem.group.visible = false;
+      } else {
+        updateRealisticSpray(rig.spraySystem, r.speed, trackWetness, dt);
+      }
+
       if (rig.scLightBarMat) rig.scLightBarMat.emissiveIntensity = scPulse;
 
       const rDmg = r.damage ?? 0;
       rig.frontWing.visible = rDmg < 60;
       rig.frontWing.rotation.y = rDmg >= 28 ? 0.28 : 0;
       rig.frontWing.rotation.z = rDmg >= 28 ? -0.18 : 0;
-      rig.smokeSprite.visible = rDmg >= 35;
+      rig.smokeSprite.visible = !isLow && rDmg >= 35;
       if (rig.smokeSprite.visible) {
         const puff = (performance.now() * 0.0025) % 1;
         const s = 14 + puff * 22;
@@ -880,7 +918,12 @@ export class RaceRenderer3D {
       );
     }
 
-    this.composer.render();
+    // CRITICAL MOBILE FPS FIX: Bypass offscreen EffectComposer whenever bloom is disabled!
+    if (this.bloomPass.enabled) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   dispose(): void {
@@ -1683,9 +1726,11 @@ export class RaceRenderer3D {
         placed++;
       }
 
-      treeInstances.count = placed;
+      this.fullTreeCount = placed;
+      treeInstances.count = this.graphicsPreset === "LOW" ? Math.min(80, placed) : placed;
       treeInstances.castShadow = false;
       treeInstances.receiveShadow = true;
+      this.treeInstances = treeInstances;
       this.scene.add(treeInstances);
     }
   }
@@ -1716,13 +1761,20 @@ export class RaceRenderer3D {
     const proceduralBody = new THREE.Group();
     root.add(proceduralBody);
 
-    const bodyMat = new THREE.MeshPhysicalMaterial({
-      color: bodyColor,
-      metalness: 0.45,
-      roughness: 0.22,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.12,
-    });
+    const bodyMat =
+      this.graphicsPreset === "LOW"
+        ? new THREE.MeshStandardMaterial({
+          color: bodyColor,
+          metalness: 0.35,
+          roughness: 0.3,
+        })
+        : new THREE.MeshPhysicalMaterial({
+          color: bodyColor,
+          metalness: 0.45,
+          roughness: 0.22,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.12,
+        });
     const carbonMat = new THREE.MeshStandardMaterial({
       color: "#141417",
       metalness: 0.35,
@@ -1802,19 +1854,18 @@ export class RaceRenderer3D {
     proceduralBody.add(haloPillar);
 
     const helmet = new THREE.Mesh(
-      new THREE.SphereGeometry(2.5, 16, 16),
-      new THREE.MeshPhysicalMaterial({
+      new THREE.SphereGeometry(2.5, 12, 12),
+      new THREE.MeshStandardMaterial({
         color: "#eab308",
-        metalness: 0.5,
-        roughness: 0.18,
-        clearcoat: 1,
+        metalness: 0.4,
+        roughness: 0.25,
       })
     );
     helmet.position.set(1.0, 7.8, 0);
     proceduralBody.add(helmet);
 
     const visor = new THREE.Mesh(
-      new THREE.SphereGeometry(2.55, 12, 8, -0.8, 1.6, 0.9, 0.7),
+      new THREE.SphereGeometry(2.55, 10, 6, -0.8, 1.6, 0.9, 0.7),
       new THREE.MeshStandardMaterial({ color: "#09090b", metalness: 0.95, roughness: 0.1 })
     );
     visor.position.set(1.0, 7.8, 0);
@@ -1897,18 +1948,18 @@ export class RaceRenderer3D {
     const brakeDiscMats: THREE.MeshStandardMaterial[] = [];
 
     const makeWheel = (width: number, sideSign: number) => {
-      const tyreGeo = new THREE.CylinderGeometry(4.1, 4.1, width, 20);
+      const tyreGeo = new THREE.CylinderGeometry(4.1, 4.1, width, 16);
       tyreGeo.rotateX(Math.PI / 2);
       const wheel = new THREE.Mesh(tyreGeo, tyreMat);
       wheel.castShadow = true;
 
-      const rimGeo = new THREE.CylinderGeometry(2.3, 2.3, width + 0.3, 14);
+      const rimGeo = new THREE.CylinderGeometry(2.3, 2.3, width + 0.3, 12);
       rimGeo.rotateX(Math.PI / 2);
       wheel.add(new THREE.Mesh(rimGeo, rimMat));
 
       const stripeMat = new THREE.MeshStandardMaterial({ color: "#ef4444", roughness: 0.4 });
       tyreStripeMats.push(stripeMat);
-      const stripe = new THREE.Mesh(new THREE.TorusGeometry(3.15, 0.24, 6, 20), stripeMat);
+      const stripe = new THREE.Mesh(new THREE.TorusGeometry(3.15, 0.24, 6, 16), stripeMat);
       stripe.position.z = sideSign * (width * 0.5 + 0.08);
       wheel.add(stripe);
 
@@ -1918,7 +1969,7 @@ export class RaceRenderer3D {
         emissiveIntensity: 0,
       });
       brakeDiscMats.push(discMat);
-      const discGeo = new THREE.CylinderGeometry(2.1, 2.1, 0.8, 12);
+      const discGeo = new THREE.CylinderGeometry(2.1, 2.1, 0.8, 10);
       discGeo.rotateX(Math.PI / 2);
       const disc = new THREE.Mesh(discGeo, discMat);
       disc.position.z = -sideSign * (width * 0.42);
