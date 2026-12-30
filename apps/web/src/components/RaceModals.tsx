@@ -7,6 +7,10 @@ import type { DrivingAssists, GraphicsPreset, TyreCompound } from "@apex/shared"
 import { formatLapTime } from "@/engine/raceControl";
 import { useHudSnapshot, type HudStore } from "@/engine/hudStore";
 import { downloadRaceShareCard } from "@/lib/shareCard";
+import type {
+  MobileControlsConfig,
+  TouchButtonSize,
+} from "@/lib/mobileControlsConfig";
 
 const face = Saira_Semi_Condensed({ subsets: ["latin"], weight: ["500", "600", "700"] });
 const POINTS_TABLE = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
@@ -17,12 +21,12 @@ const TYRE_CHOICES: {
   desc: string;
   border: string;
 }[] = [
-    { id: "KEEP", label: "KEEP CURRENT", desc: "+0.0s • Skip tyre change", border: "border-zinc-500 text-zinc-200" },
-    { id: "SOFT", label: "SOFT", desc: "+2.2s • Fastest (2-3 Laps)", border: "border-red-500 text-red-300" },
-    { id: "MEDIUM", label: "MEDIUM", desc: "+2.2s • Balanced (4-5 Laps)", border: "border-amber-400 text-amber-300" },
-    { id: "HARD", label: "HARD", desc: "+2.2s • Endurance (No-Stop)", border: "border-zinc-200 text-zinc-100" },
-    { id: "WET", label: "WET", desc: "+2.2s • Rain & Standing Water", border: "border-sky-400 text-sky-300" },
-  ];
+  { id: "KEEP", label: "KEEP CURRENT", desc: "+0.0s • Skip tyre change", border: "border-zinc-500 text-zinc-200" },
+  { id: "SOFT", label: "SOFT", desc: "+2.2s • Fastest (2-3 Laps)", border: "border-red-500 text-red-300" },
+  { id: "MEDIUM", label: "MEDIUM", desc: "+2.2s • Balanced (4-5 Laps)", border: "border-amber-400 text-amber-300" },
+  { id: "HARD", label: "HARD", desc: "+2.2s • Endurance (No-Stop)", border: "border-zinc-200 text-zinc-100" },
+  { id: "WET", label: "WET", desc: "+2.2s • Rain & Standing Water", border: "border-sky-400 text-sky-300" },
+];
 
 interface RaceModalsProps {
   store: HudStore;
@@ -34,6 +38,7 @@ interface RaceModalsProps {
   muted: boolean;
   racingLineOn: boolean;
   touchControlsOn: boolean;
+  touchConfig: MobileControlsConfig;
   pitMenuOpen: boolean;
   pitTyreChoice: TyreCompound | "KEEP";
   pitDoRefuel: boolean;
@@ -53,6 +58,8 @@ interface RaceModalsProps {
   onToggleMute: () => void;
   onToggleRacingLine: () => void;
   onToggleTouchControls: () => void;
+  onChangeTouchConfig: (partial: Partial<MobileControlsConfig>) => void;
+  onResetTouchConfig: () => void;
   onResume: () => void;
   onRestart: () => void;
   onTowToGarage: () => void;
@@ -62,6 +69,7 @@ interface RaceModalsProps {
 export function RaceModals(p: RaceModalsProps) {
   const hud = useHudSnapshot(p.store);
   const [copiedChallenge, setCopiedChallenge] = useState(false);
+  const [showTouchEditor, setShowTouchEditor] = useState(false);
 
   const pitEstimate = useMemo(() => {
     const fuelMissingPct = Math.max(0, 100 - (hud?.fuelPct ?? 100));
@@ -168,10 +176,11 @@ export function RaceModals(p: RaceModalsProps) {
                   <button
                     key={c.id}
                     onClick={() => p.onChangePitTyre(c.id)}
-                    className={`rounded border-2 px-2.5 py-2 text-left transition ${p.pitTyreChoice === c.id
+                    className={`rounded border-2 px-2.5 py-2 text-left transition ${
+                      p.pitTyreChoice === c.id
                         ? `${c.border} bg-zinc-800`
                         : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700"
-                      }`}
+                    }`}
                   >
                     <div className="text-xs font-bold">{c.label}</div>
                     <div className="mt-0.5 text-[9px] text-zinc-400">{c.desc}</div>
@@ -273,26 +282,24 @@ export function RaceModals(p: RaceModalsProps) {
       )}
 
       {p.paused && !rc.finished && !hud.retiredDNF && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-3 backdrop-blur-xs">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/65 p-3 backdrop-blur-xs">
           <div
-            className={`max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-md border border-zinc-700 bg-[#12161c] p-4 sm:p-6 ${face.className} text-zinc-100`}
+            className={`max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-md border border-zinc-700 bg-[#12161c]/95 p-4 sm:max-w-md sm:p-5 ${face.className} text-zinc-100`}
           >
-            <h2 className="text-center text-xl font-bold text-white">
+            <h2 className="text-center text-lg font-bold text-white sm:text-xl">
               {p.isMultiplayer ? "ONLINE RACE MENU (LIVE)" : "RACE PAUSED"}
             </h2>
-            <p className="mt-1 text-center text-[11px] text-zinc-400">
-              Touch / WASD / Gamepad: Drive • ERS: Boost • Pit: Stop in Yellow Box
-            </p>
 
-            <div className="mt-3.5 space-y-2 rounded border border-zinc-800 bg-zinc-950 p-3 text-xs">
+            <div className="mt-3 space-y-2 rounded border border-zinc-800 bg-zinc-950 p-3 text-xs">
               <div className="flex items-center justify-between">
                 <span className="text-zinc-300">Steering Assist</span>
                 <button
                   onClick={() => p.onToggleAssist("steeringAssist")}
-                  className={`rounded px-2.5 py-1 font-bold ${p.assists.steeringAssist
+                  className={`rounded px-2.5 py-1 font-bold ${
+                    p.assists.steeringAssist
                       ? "bg-emerald-500/20 text-emerald-300"
                       : "bg-zinc-800 text-zinc-400"
-                    }`}
+                  }`}
                 >
                   {p.assists.steeringAssist ? "ON" : "OFF"}
                 </button>
@@ -301,24 +308,13 @@ export function RaceModals(p: RaceModalsProps) {
                 <span className="text-zinc-300">Traction Control (TC)</span>
                 <button
                   onClick={() => p.onToggleAssist("tractionControl")}
-                  className={`rounded px-2.5 py-1 font-bold ${p.assists.tractionControl
+                  className={`rounded px-2.5 py-1 font-bold ${
+                    p.assists.tractionControl
                       ? "bg-emerald-500/20 text-emerald-300"
                       : "bg-zinc-800 text-zinc-400"
-                    }`}
+                  }`}
                 >
                   {p.assists.tractionControl ? "ON" : "OFF"}
-                </button>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-zinc-300">On-Screen Touch Pedals</span>
-                <button
-                  onClick={p.onToggleTouchControls}
-                  className={`rounded px-2.5 py-1 font-bold ${p.touchControlsOn
-                      ? "bg-sky-500/20 text-sky-300"
-                      : "bg-zinc-800 text-zinc-400"
-                    }`}
-                >
-                  {p.touchControlsOn ? "ON" : "OFF"}
                 </button>
               </div>
               <div className="flex items-center justify-between">
@@ -326,72 +322,256 @@ export function RaceModals(p: RaceModalsProps) {
                 <div className="flex gap-1.5">
                   <button
                     onClick={p.onToggleMute}
-                    className={`rounded px-2 py-1 text-[11px] font-bold ${!p.muted ? "bg-emerald-500/20 text-emerald-300" : "bg-zinc-800 text-zinc-400"
-                      }`}
+                    className={`rounded px-2 py-1 text-[11px] font-bold ${
+                      !p.muted ? "bg-emerald-500/20 text-emerald-300" : "bg-zinc-800 text-zinc-400"
+                    }`}
                   >
-                    {p.muted ? "Muted" : "Sound ON"}
+                    {p.muted ? "Muted" : "Sound"}
                   </button>
                   <button
                     onClick={p.onToggleRacingLine}
-                    className={`rounded px-2 py-1 text-[11px] font-bold ${p.racingLineOn
+                    className={`rounded px-2 py-1 text-[11px] font-bold ${
+                      p.racingLineOn
                         ? "bg-emerald-500/20 text-emerald-300"
                         : "bg-zinc-800 text-zinc-400"
-                      }`}
+                    }`}
                   >
-                    Line {p.racingLineOn ? "ON" : "OFF"}
+                    Line
                   </button>
                 </div>
               </div>
-              <div className="flex items-center justify-between pt-1">
-                <span className="text-zinc-300">Graphics Preset</span>
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-300">Graphics</span>
                 <div className="flex gap-1">
                   {(["LOW", "MEDIUM", "HIGH"] as GraphicsPreset[]).map((preset) => (
                     <button
                       key={preset}
                       onClick={() => p.onSetGraphicsPreset(preset)}
-                      className={`rounded px-2 py-1 text-[11px] font-bold ${p.graphicsPreset === preset
+                      className={`rounded px-2 py-1 text-[11px] font-bold ${
+                        p.graphicsPreset === preset
                           ? "bg-sky-500 text-zinc-950"
                           : "bg-zinc-800 text-zinc-400 hover:text-white"
-                        }`}
+                      }`}
                     >
                       {preset}
                     </button>
                   ))}
                 </div>
               </div>
-            </div>
 
-            <div className="mt-3 max-h-36 space-y-1 overflow-y-auto rounded border border-zinc-800 bg-zinc-950 p-2 text-xs">
-              {hud.standings.map((row) => (
-                <div
-                  key={row.id}
-                  className={`flex items-center justify-between rounded px-2 py-1 ${row.isPlayer ? "bg-red-600/30 font-bold text-white" : "text-zinc-300"
-                    }`}
-                >
-                  <span className="flex items-center gap-2">
-                    <span className="w-5 text-zinc-500">P{row.position}</span>
-                    <span className="h-2.5 w-1 rounded-full" style={{ backgroundColor: row.color }} />
-                    <span>{row.name}</span>
-                  </span>
-                  <span className="text-[11px] text-zinc-400">
-                    {row.position === 1 ? "LEADER" : `+${row.gapSec.toFixed(1)}s`}
-                  </span>
+              {/* Touch Controls Toggle & Live Button Customizer */}
+              <div className="border-t border-zinc-800 pt-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-300">Touch Controls</span>
+                  <div className="flex gap-1.5">
+                    {p.touchControlsOn && (
+                      <button
+                        type="button"
+                        onClick={() => setShowTouchEditor((v) => !v)}
+                        className={`rounded px-2 py-1 text-[11px] font-bold ${
+                          showTouchEditor
+                            ? "bg-amber-400 text-zinc-950"
+                            : "bg-zinc-800 text-amber-300 hover:bg-zinc-700"
+                        }`}
+                      >
+                        {showTouchEditor ? "Hide Editor" : "Customize"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (p.touchControlsOn) setShowTouchEditor(false);
+                        p.onToggleTouchControls();
+                      }}
+                      className={`rounded px-2.5 py-1 font-bold ${
+                        p.touchControlsOn
+                          ? "bg-sky-500/20 text-sky-300"
+                          : "bg-zinc-800 text-zinc-400"
+                      }`}
+                    >
+                      {p.touchControlsOn ? "ON" : "OFF"}
+                    </button>
+                  </div>
                 </div>
-              ))}
+
+                {p.touchControlsOn && showTouchEditor && (
+                  <div className="mt-2.5 space-y-2.5 rounded border border-amber-400/25 bg-zinc-900/90 p-2.5">
+                    {/* Button Size */}
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] text-zinc-400">Button Size</span>
+                      <div className="flex gap-1">
+                        {(
+                          [
+                            { id: "SM", label: "S" },
+                            { id: "MD", label: "M" },
+                            { id: "LG", label: "L" },
+                            { id: "XL", label: "XL" },
+                          ] as { id: TouchButtonSize; label: string }[]
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => p.onChangeTouchConfig({ size: opt.id })}
+                            className={`rounded px-2.5 py-1 text-[11px] font-bold ${
+                              p.touchConfig.size === opt.id
+                                ? "bg-amber-400 text-zinc-950"
+                                : "bg-zinc-800 text-zinc-300"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Hand Layout */}
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] text-zinc-400">Hand Layout</span>
+                      <div className="flex gap-1">
+                        <button
+                          type="button"
+                          onClick={() => p.onChangeTouchConfig({ layout: "STANDARD" })}
+                          className={`rounded px-2 py-1 text-[10px] font-bold ${
+                            p.touchConfig.layout === "STANDARD"
+                              ? "bg-sky-500 text-zinc-950"
+                              : "bg-zinc-800 text-zinc-300"
+                          }`}
+                        >
+                          Steer Left
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => p.onChangeTouchConfig({ layout: "SWAP" })}
+                          className={`rounded px-2 py-1 text-[10px] font-bold ${
+                            p.touchConfig.layout === "SWAP"
+                              ? "bg-sky-500 text-zinc-950"
+                              : "bg-zinc-800 text-zinc-300"
+                          }`}
+                        >
+                          Steer Right
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Opacity Slider */}
+                    <label className="block">
+                      <div className="flex justify-between text-[11px] text-zinc-400">
+                        <span>Opacity</span>
+                        <span className="text-zinc-200">{p.touchConfig.opacity}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={30}
+                        max={95}
+                        value={p.touchConfig.opacity}
+                        onChange={(e) =>
+                          p.onChangeTouchConfig({ opacity: Number(e.target.value) })
+                        }
+                        className="mt-1 w-full accent-amber-400"
+                      />
+                    </label>
+
+                    {/* Gap Slider */}
+                    <label className="block">
+                      <div className="flex justify-between text-[11px] text-zinc-400">
+                        <span>Button Spacing</span>
+                        <span className="text-zinc-200">{p.touchConfig.gap}px</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={6}
+                        max={24}
+                        value={p.touchConfig.gap}
+                        onChange={(e) => p.onChangeTouchConfig({ gap: Number(e.target.value) })}
+                        className="mt-1 w-full accent-amber-400"
+                      />
+                    </label>
+
+                    {/* Edge Offset Slider */}
+                    <label className="block">
+                      <div className="flex justify-between text-[11px] text-zinc-400">
+                        <span>Distance From Edge</span>
+                        <span className="text-zinc-200">{p.touchConfig.edgeOffset}px</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={8}
+                        max={44}
+                        value={p.touchConfig.edgeOffset}
+                        onChange={(e) =>
+                          p.onChangeTouchConfig({ edgeOffset: Number(e.target.value) })
+                        }
+                        className="mt-1 w-full accent-amber-400"
+                      />
+                    </label>
+
+                    {/* ERS Visibility & Reset */}
+                    <div className="flex items-center justify-between pt-0.5">
+                      <label className="flex cursor-pointer items-center gap-2 text-[11px] text-zinc-300">
+                        <input
+                          type="checkbox"
+                          checked={p.touchConfig.showErs}
+                          onChange={(e) => p.onChangeTouchConfig({ showErs: e.target.checked })}
+                          className="h-3.5 w-3.5 accent-sky-400"
+                        />
+                        Show ERS Button
+                      </label>
+                      <button
+                        type="button"
+                        onClick={p.onResetTouchConfig}
+                        className="text-[11px] font-bold text-zinc-400 underline hover:text-white"
+                      >
+                        Reset
+                      </button>
+                    </div>
+                    <p className="text-center text-[10px] text-amber-300/80">
+                      Preview buttons update live behind this menu
+                    </p>
+                  </div>
+                )}
+              </div>
             </div>
 
-            {canTowNow && (
+            {!showTouchEditor && (
+              <div className="mt-3 max-h-32 space-y-1 overflow-y-auto rounded border border-zinc-800 bg-zinc-950 p-2 text-xs">
+                {hud.standings.map((row) => (
+                  <div
+                    key={row.id}
+                    className={`flex items-center justify-between rounded px-2 py-1 ${
+                      row.isPlayer ? "bg-red-600/30 font-bold text-white" : "text-zinc-300"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <span className="w-5 text-zinc-500">P{row.position}</span>
+                      <span
+                        className="h-2.5 w-1 rounded-full"
+                        style={{ backgroundColor: row.color }}
+                      />
+                      <span>{row.name}</span>
+                    </span>
+                    <span className="text-[11px] text-zinc-400">
+                      {row.position === 1 ? "LEADER" : `+${row.gapSec.toFixed(1)}s`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {canTowNow && !showTouchEditor && (
               <button
                 onClick={p.onTowToGarage}
-                className="mt-3 w-full rounded border border-amber-400/60 bg-amber-500/20 py-2 text-xs font-bold text-amber-300 hover:bg-amber-500/30"
+                className="mt-2.5 w-full rounded border border-amber-400/60 bg-amber-500/20 py-2 text-xs font-bold text-amber-300 hover:bg-amber-500/30"
               >
-                RETURN TO GARAGE (TOW TO PITS &amp; FULL REPAIR)
+                TOW TO GARAGE &amp; FULL REPAIR
               </button>
             )}
 
             <div className="mt-2.5 flex justify-center gap-2">
               <button
-                onClick={p.onResume}
+                onClick={() => {
+                  setShowTouchEditor(false);
+                  p.onResume();
+                }}
                 className="flex-1 rounded-lg bg-red-600 py-2.5 text-xs font-bold text-white hover:bg-red-500"
               >
                 Resume
@@ -485,8 +665,9 @@ export function RaceModals(p: RaceModalsProps) {
                 return (
                   <div
                     key={row.id}
-                    className={`grid grid-cols-12 items-center border-b border-white/5 px-3 py-1.5 text-xs sm:text-sm ${row.isPlayer ? "bg-red-600/25 font-bold text-white" : "text-[#d4dce6]"
-                      }`}
+                    className={`grid grid-cols-12 items-center border-b border-white/5 px-3 py-1.5 text-xs sm:text-sm ${
+                      row.isPlayer ? "bg-red-600/25 font-bold text-white" : "text-[#d4dce6]"
+                    }`}
                   >
                     <span className="col-span-2 font-bold text-[#8a94a3]">P{row.position}</span>
                     <span className="col-span-4 flex items-center gap-1.5 truncate">

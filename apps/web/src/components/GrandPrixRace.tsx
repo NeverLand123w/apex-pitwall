@@ -51,6 +51,12 @@ import {
   isCurrentlyFullscreen,
   isMobilePhone,
 } from "@/lib/mobileDisplay";
+import {
+  DEFAULT_MOBILE_CONTROLS,
+  getSavedMobileControlsConfig,
+  saveMobileControlsConfig,
+  type MobileControlsConfig,
+} from "@/lib/mobileControlsConfig";
 import { trackFunnel } from "@/lib/analytics";
 import { RaceHudLayer } from "@/components/RaceHud";
 import { RaceModals } from "@/components/RaceModals";
@@ -172,6 +178,7 @@ export function GrandPrixRace({
   const [racingLineOn, setRacingLineOn] = useState(true);
   const [minimapMode, setMinimapMode] = useState<MinimapMode>("FOLLOW");
   const [touchControlsOn, setTouchControlsOn] = useState(false);
+  const [touchConfig, setTouchConfig] = useState<MobileControlsConfig>(DEFAULT_MOBILE_CONTROLS);
   const [graphicsPreset, setGraphicsPresetState] = useState<GraphicsPreset>("MEDIUM");
   const [assists, setAssists] = useState<DrivingAssists>({
     steeringAssist: true,
@@ -196,6 +203,7 @@ export function GrandPrixRace({
   useEffect(() => {
     const touch = isTouchPrimaryDevice();
     setTouchControlsOn(touch);
+    setTouchConfig(getSavedMobileControlsConfig());
     setGraphicsPresetState(getSavedGraphicsPreset());
     if (touch) setMinimapMode("HIDDEN");
 
@@ -231,6 +239,19 @@ export function GrandPrixRace({
     inputRef.current?.setTouchState(partial);
   }, []);
 
+  const handleChangeTouchConfig = useCallback((partial: Partial<MobileControlsConfig>) => {
+    setTouchConfig((prev) => {
+      const next = { ...prev, ...partial };
+      saveMobileControlsConfig(next);
+      return next;
+    });
+  }, []);
+
+  const handleResetTouchConfig = useCallback(() => {
+    setTouchConfig(DEFAULT_MOBILE_CONTROLS);
+    saveMobileControlsConfig(DEFAULT_MOBILE_CONTROLS);
+  }, []);
+
   const cycleMinimapMode = () =>
     setMinimapMode((m) => (m === "FOLLOW" ? "FULL" : m === "FULL" ? "HIDDEN" : "FOLLOW"));
 
@@ -256,7 +277,6 @@ export function GrandPrixRace({
 
   const handleToggleMenu = () => {
     if (isMultiplayer) {
-      // Never pause GameLoop in multiplayer — just toggle the live overlay menu!
       setPaused((prev) => !prev);
     } else if (loopRef.current) {
       setPaused(loopRef.current.togglePause());
@@ -474,7 +494,6 @@ export function GrandPrixRace({
 
     const loop = new GameLoop(
       (dt) => {
-        // Only freeze solo races when phone is upright; in multiplayer keep AI & clock live!
         if (!isMultiplayer && portraitBlockedRef.current) {
           audio.update({
             rpm: 0,
@@ -493,7 +512,6 @@ export function GrandPrixRace({
         const raceHalted = rcPre.finished;
         const mpMenuActive = isMultiplayer && (pausedRef.current || portraitBlockedRef.current);
 
-        // In multiplayer menu: gently coast (never slam brakes or freeze the lobby!)
         const ctrl = raceHalted
           ? {
             throttle: false,
@@ -1373,6 +1391,8 @@ export function GrandPrixRace({
 
       <TouchControls
         visible={touchControlsOn && !paused && !pitMenuOpen && !pitServicing && !portraitBlocked}
+        previewMode={touchControlsOn && paused && !pitMenuOpen && !pitServicing && !portraitBlocked}
+        config={touchConfig}
         onChange={handleTouchChange}
       />
 
@@ -1386,6 +1406,7 @@ export function GrandPrixRace({
         muted={muted}
         racingLineOn={racingLineOn}
         touchControlsOn={touchControlsOn}
+        touchConfig={touchConfig}
         pitMenuOpen={pitMenuOpen}
         pitTyreChoice={pitTyreChoice}
         pitDoRefuel={pitDoRefuel}
@@ -1405,6 +1426,8 @@ export function GrandPrixRace({
         onToggleMute={toggleMute}
         onToggleRacingLine={toggleLine}
         onToggleTouchControls={() => setTouchControlsOn((prev) => !prev)}
+        onChangeTouchConfig={handleChangeTouchConfig}
+        onResetTouchConfig={handleResetTouchConfig}
         onResume={handleToggleMenu}
         onRestart={handleRestart}
         onTowToGarage={handleTowToGarage}
