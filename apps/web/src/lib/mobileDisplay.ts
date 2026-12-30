@@ -5,10 +5,9 @@ interface FullscreenElement extends HTMLElement {
   webkitRequestFullscreen?: () => Promise<void> | void;
 }
 
-interface OrientationLockable extends ScreenOrientation {
+type OrientationLockable = ScreenOrientation & {
   lock?: (orientation: "portrait" | "landscape" | "landscape-primary") => Promise<void>;
-  unlock?: () => void;
-}
+};
 
 export function isMobilePhone(): boolean {
   if (typeof window === "undefined") return false;
@@ -55,7 +54,9 @@ export async function exitMobileFullscreen(): Promise<void> {
   if (typeof document === "undefined") return;
   try {
     const orientation = window.screen?.orientation as OrientationLockable | undefined;
-    orientation?.unlock?.();
+    if (typeof orientation?.unlock === "function") {
+      orientation.unlock();
+    }
   } catch {
     // ignore
   }
