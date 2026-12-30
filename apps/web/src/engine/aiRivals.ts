@@ -28,6 +28,10 @@ export interface AiRivalCar {
   spinRecoveryTimer: number;
   wetSlipOffset: number;
   retiredDNF: boolean;
+  finished: boolean;
+  finishTimeMs: number | null;
+  parkSlotX: number;
+  parkSlotY: number;
 
   sampleIdx: number;
   lap: number;
@@ -40,7 +44,7 @@ export interface AiRivalCar {
   damage: number;
 
   pitLap: number;
-  pitState: "ON_TRACK" | "PIT_LANE" | "IN_BOX";
+  pitState: "ON_TRACK" | "PIT_LANE" | "IN_BOX" | "PARK_COOLDOWN" | "FINISHED_PARKED";
   pitSampleIdx: number;
   pitBoxTimer: number;
   pitStopsDone: number;
@@ -78,6 +82,7 @@ export interface RaceStanding {
   gapSec: number;
   pitStopsDone: number;
   inPit: boolean;
+  finished?: boolean;
 }
 
 export interface PlayerCrashBody {
@@ -97,8 +102,8 @@ export interface PlayerCrashBody {
 
 const DIFFICULTY_SPEED: Record<AiDifficulty, { top: number; cornerLat: number; accel: number }> = {
   CLUB: { top: 485, cornerLat: 285, accel: 390 },
-  PRO:  { top: 538, cornerLat: 330, accel: 445 },
-  ACE:  { top: 582, cornerLat: 368, accel: 495 },
+  PRO: { top: 538, cornerLat: 330, accel: 445 },
+  ACE: { top: 582, cornerLat: 368, accel: 495 },
 };
 
 const RIVAL_ROSTER = [
@@ -208,6 +213,8 @@ export class AiRivalManager {
 
     const sfIdx = this.track.startFinishIndex;
     const grid = this.track.data.startGrid;
+    const basePit = this.track.pitBoxPoint;
+    const parkSpan = Math.min(760, this.track.data.pitWall.length * 0.36);
 
     let aiPlaced = 0;
     for (let slotIdx = 0; slotIdx < grid.length && aiPlaced < aiCount; slotIdx++) {
@@ -226,6 +233,11 @@ export class AiRivalManager {
       const startRel = (startSample - sfIdx + this.sampleCount) % this.sampleCount;
       const signedPreStart =
         startRel > this.sampleCount * 0.5 ? startRel - this.sampleCount : startRel;
+
+      // Dedicated parked spot along the paddock pit lane so finished AI cars park cleanly side-by-side
+      const spreadFrac = aiCount > 1 ? aiPlaced / (aiCount - 1) - 0.5 : 0;
+      const parkSlotX = basePit.x + spreadFrac * parkSpan * 2;
+      const parkSlotY = basePit.y + 8;
 
       this.cars.push({
         id: cfg.id,
@@ -248,6 +260,10 @@ export class AiRivalManager {
         spinRecoveryTimer: 0,
         wetSlipOffset: 0,
         retiredDNF: false,
+        finished: false,
+        finishTimeMs: null,
+        parkSlotX,
+        parkSlotY,
         sampleIdx: startSample,
         lap: 0,
         progressSamples: signedPreStart,
@@ -285,6 +301,15 @@ export class AiRivalManager {
     this.safetyCar.speed = 255;
   }
 
+  private markAiFinished(ai: AiRivalCar): void {
+    if (ai.finished) return;
+    ai.finished = true;
+    ai.finishTimeMs = Math.round(this.raceElapsedSec * 1000);
+    ai.progressSamples = this.totalLaps * this.sampleCount;
+    ai.pitState = "PARK_COOLDOWN";
+    ai.ersActive = false;
+  }
+
   step(
     player: PlayerCrashBody,
     dt: number,
@@ -312,6 +337,51 @@ export class AiRivalManager {
       ai.prevX = ai.x;
       ai.prevY = ai.y;
       ai.prevAngle = ai.angle;
+
+      // Finished & cleanly parked in pit garage — stays completely stationary!
+      if (ai.pitState === "FINISHED_PARKED") {
+        ai.speed = 0;
+        ai.steerAngle = 0;
+        ai.braking = false;
+        ai.ersActive = false;
+        continue;
+      }
+
+      // Smooth cooldown roll into dedicated pit-lane parking bay after crossing the chequered flag
+      if (ai.pitState === "PARK_COOLDOWN") {
+        const dxPark = ai.parkSlotX - ai.x;
+        const dyPark = ai.parkSlotY - ai.y;
+        const distPark = Math.hypot(dxPark, dyPark);
+
+        if (distPark < 24) {
+          ai.x = ai.parkSlotX;
+          ai.y = ai.parkSlotY;
+          ai.angle = 0;
+          ai.speed = 0;
+          ai.steerAngle = 0;
+          ai.braking = false;
+          ai.pitState = "FINISHED_PARKED";
+          continue;
+        }
+
+        // Pull right into pit lane first, then glide smoothly to assigned bay
+        const desiredAngle = Math.atan2(dyPark, dxPark);
+        const diff = shortestAngleDelta(ai.angle, desiredAngle);
+        ai.steerAngle = Math.max(-0.55, Math.min(0.55, diff * 1.4));
+        ai.angle += Math.max(-4.2, Math.min(4.2, diff * 7.5)) * dt;
+
+        const targetSpd = distPark < 130 ? Math.max(45, distPark * 0.65) : 140;
+        if (ai.speed < targetSpd) {
+          ai.speed = Math.min(targetSpd, ai.speed + 220 * dt);
+          ai.braking = false;
+        } else {
+          ai.speed = Math.max(targetSpd, ai.speed - 360 * dt);
+          ai.braking = true;
+        }
+        ai.x += Math.cos(ai.angle) * ai.speed * dt;
+        ai.y += Math.sin(ai.angle) * ai.speed * dt;
+        continue;
+      }
 
       if (ai.spinRecoveryTimer > 0 || ai.retiredDNF) {
         const distToPlayer = Math.hypot(ai.x - player.x, ai.y - player.y);
@@ -374,7 +444,6 @@ export class AiRivalManager {
           this.track.pitBoxPoint.y - ai.y
         );
         if (!ai.servicedThisVisit && distToBox < 46) {
-          // Exact same pit-stop duration formula as the player (jack + tyres + refuel + repair + crew reaction)
           const fuelMissingPct = Math.max(0, 100 - ai.fuelPct);
           const jackSec = 0.6;
           const tyreSec = 2.2;
@@ -422,6 +491,10 @@ export class AiRivalManager {
 
         if (prevPitX < sfX && ai.x >= sfX) {
           ai.lap += 1;
+          if (ai.lap > this.totalLaps) {
+            this.markAiFinished(ai);
+            continue;
+          }
         }
 
         const nearPitTrackIdx = this.findNearestSample(ai.x, ai.y);
@@ -449,6 +522,11 @@ export class AiRivalManager {
       const nextRel = (bestIdx - this.track.startFinishIndex + n) % n;
       if (prevRel > n * 0.75 && nextRel < n * 0.25) {
         ai.lap += 1;
+        if (ai.lap > this.totalLaps) {
+          ai.sampleIdx = bestIdx;
+          this.markAiFinished(ai);
+          continue;
+        }
       }
       ai.sampleIdx = bestIdx;
       ai.progressSamples =
@@ -458,7 +536,6 @@ export class AiRivalManager {
             : nextRel
           : (ai.lap - 1) * n + nextRel;
 
-      // Burn fuel at the same proportional rate as the player (~17-20% per lap on sprint tank)
       const fuelBurnPerSec = (0.34 + (ai.ersActive ? 0.06 : 0)) * (ai.speed / 460);
       ai.fuelPct = Math.max(0, ai.fuelPct - fuelBurnPerSec * dt);
 
@@ -500,10 +577,8 @@ export class AiRivalManager {
       const inCornerZone = maxCurv >= 0.022;
       const maxOffset = this.track.data.trackWidth * 0.36;
 
-      // Rain slicks severity (0 when dry or on WET tyres, 0..1 on slicks in rain)
       const slickWetSeverity = ai.onWetTyres ? 0 : trackWetness;
 
-      // In rain on slicks, AI cars visibly understeer wide toward the outside of corners!
       const wetUndersteerWide =
         slickWetSeverity > 0.18 && Math.abs(curCurv) > 0.018
           ? -Math.sign(curCurv) * slickWetSeverity * maxOffset * 0.95
@@ -591,22 +666,22 @@ export class AiRivalManager {
       const desiredAngle = Math.atan2(ty - ai.y, tx - ai.x);
       const angleDiff = shortestAngleDelta(ai.angle, desiredAngle);
 
-      // Visible fishtail / slip wobble when AI is caught out on slicks in wet conditions
       if (slickWetSeverity > 0.2 && ai.speed > 170) {
         const slipTarget =
           Math.abs(curCurv) > 0.016
-            ? -Math.sign(curCurv) * slickWetSeverity * 0.28 * Math.sin(this.raceElapsedSec * 5.2 + ai.skillFactor * 40)
+            ? -Math.sign(curCurv) *
+            slickWetSeverity *
+            0.28 *
+            Math.sin(this.raceElapsedSec * 5.2 + ai.skillFactor * 40)
             : 0;
         ai.wetSlipOffset += (slipTarget - ai.wetSlipOffset) * Math.min(1, 4.5 * dt);
 
-        // Push AI physically outward (real lateral hydroplaning slide!)
         if (Math.abs(curCurv) > 0.022 && ai.speed > 210) {
           const outDir = -Math.sign(curCurv);
           const slideForce = slickWetSeverity * Math.abs(curCurv) * ai.speed * 11.5;
           ai.knockVx += curSample.nx * outDir * slideForce * dt;
           ai.knockVy += curSample.ny * outDir * slideForce * dt;
 
-          // Genuine hydroplane spinout risk if AI pushes hard on slicks in heavy rain!
           if (slickWetSeverity > 0.48 && ai.speed > 255 && Math.random() < slickWetSeverity * 0.45 * dt) {
             ai.spinVel = outDir * (3.2 + Math.random() * 2.2);
             ai.spinRecoveryTimer = 1.0 + Math.random() * 0.65;
@@ -631,7 +706,6 @@ export class AiRivalManager {
         )
       );
 
-      // Fair wet grip penalty matching player's physics (64% grip loss on slicks at 100% wet!)
       const wetGripMult = ai.onWetTyres
         ? 0.9 + trackWetness * 0.08
         : Math.max(0.34, 1 - trackWetness * 0.64);
@@ -670,7 +744,6 @@ export class AiRivalManager {
       if (scActive) targetSpeed = Math.min(targetSpeed, 265);
       targetSpeed = Math.min(targetSpeed, speedCapFromTraffic);
 
-      // Fair wet traction & braking reduction on slicks (longer braking zones in rain!)
       const wetAccelMult = 1 - slickWetSeverity * 0.38;
       const wetBrakeMult = 1 - slickWetSeverity * 0.52;
 
@@ -692,7 +765,6 @@ export class AiRivalManager {
       ai.y += (Math.sin(ai.angle) * ai.speed + ai.knockVy) * dt;
       this.clampAiToBarrier(ai);
 
-      // Exact OBB Hull-to-Hull Collision (Player <-> AI)
       if (!playerGhosted) {
         const aiVx = Math.cos(ai.angle) * ai.speed + ai.knockVx;
         const aiVy = Math.sin(ai.angle) * ai.speed + ai.knockVy;
@@ -760,7 +832,7 @@ export class AiRivalManager {
       }
     }
 
-    // Light OBB separation between AI <-> AI
+    // Light OBB separation between active ON_TRACK AI <-> AI
     for (let i = 0; i < this.cars.length; i++) {
       const a = this.cars[i];
       if (a.pitState !== "ON_TRACK") continue;
@@ -891,6 +963,10 @@ export class AiRivalManager {
       : 0;
     const playerScore = rawPlayerScore - penaltySamples;
 
+    const playerFinishMs = playerFinished
+      ? Math.round((this.raceElapsedSec + playerPenaltySec) * 1000)
+      : null;
+
     const list = [
       {
         id: "player",
@@ -901,26 +977,65 @@ export class AiRivalManager {
         progressScore: playerScore,
         pitStopsDone: playerPitStopsDone,
         inPit: playerInPit,
+        finished: playerFinished,
+        finishTimeMs: playerFinishMs,
       },
       ...this.cars.map((ai) => ({
         id: ai.id,
-        name: ai.retiredDNF ? `${ai.name} (OUT)` : ai.name,
+        name: ai.retiredDNF
+          ? `${ai.name} (OUT)`
+          : ai.finished
+            ? `${ai.name} (FIN)`
+            : ai.name,
         color: ai.color,
         isPlayer: false,
-        lap: Math.max(1, ai.lap),
+        lap: Math.min(this.totalLaps, Math.max(1, ai.lap)),
         progressScore: ai.retiredDNF ? -9999 : ai.progressSamples,
         pitStopsDone: ai.pitStopsDone,
         inPit: ai.pitState !== "ON_TRACK",
+        finished: ai.finished,
+        finishTimeMs: ai.finishTimeMs,
       })),
     ];
 
-    list.sort((a, b) => b.progressScore - a.progressScore);
-    const leaderScore = list[0]?.progressScore ?? 0;
+    // Finished cars always rank above unfinished cars, sorted by exact finishTimeMs!
+    list.sort((a, b) => {
+      if (a.finished && b.finished) {
+        return (a.finishTimeMs ?? Infinity) - (b.finishTimeMs ?? Infinity);
+      }
+      if (a.finished !== b.finished) {
+        return a.finished ? -1 : 1;
+      }
+      return b.progressScore - a.progressScore;
+    });
+
+    const leader = list[0];
+    const leaderScore = leader?.progressScore ?? 0;
+    const leaderTimeMs = leader?.finishTimeMs ?? null;
 
     return list.map((entry, idx) => {
-      const distBehind = Math.max(0, (leaderScore - entry.progressScore) * avgUnitsPerSample);
-      const gapSec = Number((distBehind / 460).toFixed(2));
-      return { ...entry, position: idx + 1, gapSec };
+      let gapSec = 0;
+      if (idx > 0) {
+        if (entry.finished && leaderTimeMs !== null && entry.finishTimeMs !== null) {
+          gapSec = Number((Math.max(0, entry.finishTimeMs - leaderTimeMs) / 1000).toFixed(2));
+        } else {
+          const distBehind = Math.max(0, (leaderScore - entry.progressScore) * avgUnitsPerSample);
+          gapSec = Number((distBehind / 460).toFixed(2));
+        }
+      }
+      return {
+        id: entry.id,
+        name: entry.name,
+        color: entry.color,
+        isPlayer: entry.isPlayer,
+        position: idx + 1,
+        lap: entry.lap,
+        progressScore: entry.progressScore,
+        gapSec,
+        pitStopsDone: entry.pitStopsDone,
+        inPit: entry.inPit,
+        finished: entry.finished,
+      };
     });
   }
 }

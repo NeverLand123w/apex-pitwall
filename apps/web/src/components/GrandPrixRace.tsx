@@ -920,7 +920,7 @@ export function GrandPrixRace({
               progressScore: ai.retiredDNF ? -9999 : ai.progressSamples,
               pitStopsDone: ai.pitStopsDone,
               inPit: ai.pitState !== "ON_TRACK",
-              finished: false,
+              finished: ai.finished,
               totalRaceMs: rcNow.totalRaceMs,
             }));
             onHostAiEmit(aiPayload);
