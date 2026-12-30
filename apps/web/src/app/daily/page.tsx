@@ -60,7 +60,7 @@ export default function DailyTimeTrialPage() {
 
   const loadBoard = useCallback(async () => {
     try {
-      const res = await fetch(`${SERVER_URL}/api/daily`, { cache: "no-store" });
+      const res = await fetch("/api/daily", { cache: "no-store" });
       if (!res.ok) throw new Error("Failed");
       const data = (await res.json()) as DailyBoardResponse;
       setBoard(data);
@@ -92,7 +92,7 @@ export default function DailyTimeTrialPage() {
       ghostFrames: GhostFrame[]
     ) => {
       try {
-        const res = await fetch(`${SERVER_URL}/api/daily/submit`, {
+        const res = await fetch("/api/daily", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -189,8 +189,8 @@ export default function DailyTimeTrialPage() {
                     saveGraphicsPreset(preset);
                   }}
                   className={`rounded px-2 py-1 font-bold ${graphicsPreset === preset
-                      ? "bg-zinc-200 text-zinc-950"
-                      : "text-zinc-400 hover:text-white"
+                    ? "bg-zinc-200 text-zinc-950"
+                    : "text-zinc-400 hover:text-white"
                     }`}
                 >
                   {preset}

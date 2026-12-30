@@ -171,17 +171,33 @@ export default function HomePage() {
     setGraphicsPreset(getSavedGraphicsPreset());
 
     let cancelled = false;
+    const socket = getSocket();
 
-    fetch(`${SERVER_URL}/health`)
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then(() => {
-        if (!cancelled) setServerOnline(true);
-      })
-      .catch(() => {
-        if (!cancelled) setServerOnline(false);
-      });
+    const onSocketConnect = () => {
+      if (!cancelled) setServerOnline(true);
+    };
+    if (socket.connected) setServerOnline(true);
+    socket.on("connect", onSocketConnect);
 
-    fetch(`${SERVER_URL}/api/daily`, { cache: "no-store" })
+    // Same-origin proxy -> NEVER blocked by Brave Shields or uBlock Origin!
+    const checkHealth = () => {
+      fetch("/api/server-health", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : Promise.reject()))
+        .then((data: { online?: boolean }) => {
+          if (!cancelled && data.online) setServerOnline(true);
+          else if (!cancelled && !socket.connected) setServerOnline(false);
+        })
+        .catch(() => {
+          if (!cancelled && !socket.connected) setServerOnline(false);
+        });
+    };
+
+    checkHealth();
+    const retryId = setInterval(() => {
+      if (!cancelled && !socket.connected) checkHealth();
+    }, 6000);
+
+    fetch("/api/daily", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((data: DailyBoardResponse) => {
         if (!cancelled) setDailyBoard(data);
@@ -192,6 +208,8 @@ export default function HomePage() {
 
     return () => {
       cancelled = true;
+      clearInterval(retryId);
+      socket.off("connect", onSocketConnect);
     };
   }, []);
 
@@ -270,10 +288,10 @@ export default function HomePage() {
             <div className="flex items-center gap-2 rounded-full border border-white/10 bg-zinc-900/90 px-3 py-1 font-mono text-[11px]">
               <span
                 className={`h-2 w-2 rounded-full ${serverOnline === true
-                    ? "bg-emerald-400 shadow-[0_0_8px_#34d399]"
-                    : serverOnline === false
-                      ? "bg-amber-400"
-                      : "bg-zinc-600"
+                  ? "bg-emerald-400 shadow-[0_0_8px_#34d399]"
+                  : serverOnline === false
+                    ? "bg-amber-400"
+                    : "bg-zinc-600"
                   }`}
               />
               <span className="text-zinc-300">
@@ -337,8 +355,8 @@ export default function HomePage() {
                     type="button"
                     onClick={() => handleGraphicsChange(preset)}
                     className={`rounded-md px-2.5 py-1.5 font-bold transition ${graphicsPreset === preset
-                        ? "bg-zinc-200 text-zinc-950"
-                        : "text-zinc-400 hover:text-white"
+                      ? "bg-zinc-200 text-zinc-950"
+                      : "text-zinc-400 hover:text-white"
                       }`}
                   >
                     {preset}
@@ -379,17 +397,17 @@ export default function HomePage() {
                       type="button"
                       onClick={() => setSelectedTrack(t.id)}
                       className={`rounded-xl border px-2.5 py-2 text-left transition ${active
-                          ? "border-red-500 bg-red-600/20 text-white"
-                          : "border-zinc-800 bg-zinc-950/90 text-zinc-400 hover:border-zinc-600 hover:text-zinc-200"
+                        ? "border-red-500 bg-red-600/20 text-white"
+                        : "border-zinc-800 bg-zinc-950/90 text-zinc-400 hover:border-zinc-600 hover:text-zinc-200"
                         }`}
                     >
                       <div className="truncate text-[11px] font-black">{t.shortLabel}</div>
                       <div
                         className={`mt-0.5 text-[10px] ${t.difficulty === "Extreme"
-                            ? "text-red-400"
-                            : t.difficulty === "Hard"
-                              ? "text-amber-400"
-                              : "text-emerald-400"
+                          ? "text-red-400"
+                          : t.difficulty === "Hard"
+                            ? "text-amber-400"
+                            : "text-emerald-400"
                           }`}
                       >
                         {t.difficulty}
@@ -462,7 +480,7 @@ export default function HomePage() {
               <button
                 type="button"
                 onClick={handleCreateLobby}
-                disabled={creating || serverOnline === false}
+                disabled={false || serverOnline === false}
                 className="mt-5 w-full rounded-xl bg-sky-500 py-3.5 font-mono text-sm font-black uppercase tracking-widest text-zinc-950 shadow-lg shadow-sky-500/20 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {creating ? "CREATING LOBBY..." : "CREATE PRIVATE ROOM →"}
