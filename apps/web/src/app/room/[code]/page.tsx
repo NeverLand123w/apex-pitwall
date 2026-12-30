@@ -32,19 +32,23 @@ import { GrandPrixRace, type RemoteRacerState } from "@/components/GrandPrixRace
 
 const displayFont = Saira_Semi_Condensed({
   subsets: ["latin"],
-  weight: ["500", "600", "700"],
+  weight: ["600", "700", "900"],
 });
 
 const TEAM_COLORS = [
-  { hex: "#dc2626", name: "Crimson" },
-  { hex: "#2563eb", name: "Cobalt" },
+  { hex: "#dc2626", name: "Red" },
+  { hex: "#2563eb", name: "Blue" },
   { hex: "#14b8a6", name: "Teal" },
-  { hex: "#f97316", name: "Papaya" },
-  { hex: "#10b981", name: "Emerald" },
-  { hex: "#eab308", name: "Solar" },
-  { hex: "#a855f7", name: "Violet" },
-  { hex: "#ec4899", name: "Magenta" },
+  { hex: "#f97316", name: "Orange" },
+  { hex: "#10b981", name: "Green" },
+  { hex: "#eab308", name: "Yellow" },
+  { hex: "#a855f7", name: "Purple" },
+  { hex: "#ec4899", name: "Pink" },
 ];
+
+const focusRing =
+  "focus-visible:outline focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-sky-500";
+const startButton = `block w-full -skew-x-6 bg-yellow-300 px-6 py-4 text-center text-3xl font-black uppercase italic text-black shadow-[6px_6px_0_#000] transition hover:bg-yellow-200 active:translate-x-1 active:translate-y-1 active:shadow-none ${focusRing}`;
 
 interface LockedRaceSession {
   raceSeed: number;
@@ -108,7 +112,6 @@ export default function MultiplayerRoomPage({
     setGraphicsPreset(getSavedGraphicsPreset());
   }, []);
 
-  // Freeze race parameters ONCE per raceSeed so mid-race room:state updates never restart or pause the race!
   useEffect(() => {
     if (!room || !playerId) return;
     if (room.status === "LOBBY") {
@@ -297,17 +300,17 @@ export default function MultiplayerRoomPage({
 
   if (error && !room) {
     return (
-      <main className="flex min-h-screen flex-col items-center justify-center bg-[#08090d] p-6 text-zinc-100">
-        <div className="w-full max-w-sm rounded-2xl border border-zinc-800 bg-[#11141c] p-6 text-center shadow-2xl">
-          <div className="font-mono text-xs font-bold uppercase text-red-400">
-            Could Not Join Room
-          </div>
-          <p className="mt-2 text-sm text-zinc-200">{error}</p>
+      <main className="flex min-h-screen flex-col items-center justify-center bg-red-600 p-6 text-black">
+        <div className="w-full max-w-sm border-4 border-black bg-white p-6 text-center shadow-[8px_8px_0_#000]">
+          <p className="text-xs font-black uppercase tracking-widest text-red-600">
+            Could not join room
+          </p>
+          <p className="mt-2 text-lg font-bold">{error}</p>
           <Link
             href="/"
-            className="mt-5 block w-full rounded-xl bg-red-600 py-2.5 font-mono text-xs font-black uppercase tracking-wider text-white hover:bg-red-500"
+            className={`mt-5 block w-full -skew-x-6 bg-yellow-300 py-3 font-black uppercase italic text-black shadow-[4px_4px_0_#000] hover:bg-yellow-200 ${displayFont.className} ${focusRing}`}
           >
-            Back to Home
+            Back to home
           </Link>
         </div>
       </main>
@@ -316,15 +319,27 @@ export default function MultiplayerRoomPage({
 
   if (!room || !playerId) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#08090d] font-mono text-sm text-zinc-400">
-        Connecting to Paddock {roomCode}...
+      <main className="flex min-h-screen items-center justify-center bg-white text-black">
+        <div className={`${displayFont.className} text-3xl font-black uppercase italic`}>
+          Connecting to room {roomCode}…
+        </div>
       </main>
     );
   }
 
   const me = room.players.find((p) => p.id === playerId);
   const totalGridCars = room.players.length + room.effectiveAiCount;
-  const readyCount = room.players.filter((p) => p.ready || p.id === room.hostId).length;
+  const activeTrackIdx = Math.max(
+    0,
+    TRACK_LIST.findIndex((t) => t.id === room.settings.trackId)
+  );
+  const activeTrack = TRACK_LIST[activeTrackIdx] ?? TRACK_LIST[0];
+
+  const cycleTrack = (delta: number) => {
+    if (!isHost) return;
+    const nextIdx = (activeTrackIdx + delta + TRACK_LIST.length) % TRACK_LIST.length;
+    updateSettings({ trackId: TRACK_LIST[nextIdx].id as CircuitId });
+  };
 
   if (room.status === "RACING" && lockedRace) {
     return (
@@ -353,7 +368,7 @@ export default function MultiplayerRoomPage({
           onExitToLobby={isHost ? handleReturnLobby : undefined}
         />
         {notice && (
-          <div className="pointer-events-none fixed top-16 left-1/2 z-50 -translate-x-1/2 rounded-lg border border-amber-500/50 bg-zinc-950/90 px-4 py-2 font-mono text-xs text-amber-300">
+          <div className="pointer-events-none fixed top-16 left-1/2 z-50 -translate-x-1/2 border-2 border-black bg-yellow-300 px-4 py-1.5 text-xs font-black uppercase text-black shadow-[4px_4px_0_#000]">
             {notice}
           </div>
         )}
@@ -362,367 +377,318 @@ export default function MultiplayerRoomPage({
   }
 
   return (
-    <div
-      className="min-h-screen bg-[#08090d] text-zinc-100"
-      style={{
-        backgroundImage:
-          "radial-gradient(ellipse at 80% 0%, rgba(14, 165, 233, 0.14), transparent 50%), linear-gradient(rgba(255,255,255,0.02) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px)",
-        backgroundSize: "100% 100%, 56px 56px, 56px 56px",
-      }}
-    >
-      <header className="border-b border-white/10 bg-[#0b0d13]/85 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <div className="flex flex-wrap items-center gap-4">
-            <div className="flex items-center gap-3">
-              <div className="h-8 w-1.5 -skew-x-12 bg-sky-500" />
-              <div>
-                <p className="font-mono text-[10px] font-bold uppercase tracking-[0.22em] text-sky-400">
-                  Private Race Lobby
-                </p>
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={handleCopyCode}
-                    title="Click to copy 4-letter code"
-                    className="font-mono text-3xl font-black tracking-widest text-amber-400 transition hover:text-amber-300"
-                  >
-                    {room.code}
-                  </button>
-                  {copiedCode && (
-                    <span className="font-mono text-[10px] font-bold text-emerald-400">
-                      CODE COPIED
-                    </span>
-                  )}
-                </div>
-              </div>
+    <div className="min-h-screen bg-white text-black lg:grid lg:grid-cols-[minmax(22rem,2fr)_3fr]">
+      {/* LEFT WHITE COLUMN: Code, Invite, Players, Color, Settings */}
+      <main className="flex flex-col gap-5 px-5 py-6 sm:px-10">
+        <header className="flex items-start justify-between gap-2">
+          <div>
+            <p className="text-xs font-black uppercase tracking-widest text-red-600">
+              Private race room
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCopyCode}
+                title="Copy 4-letter code"
+                className={`${displayFont.className} text-5xl font-black uppercase italic leading-none text-black hover:text-red-600 ${focusRing}`}
+              >
+                {room.code}
+              </button>
+              {copiedCode && (
+                <span className="bg-black px-2 py-0.5 text-[10px] font-black uppercase text-yellow-300">
+                  Copied
+                </span>
+              )}
             </div>
-
-            <button
-              type="button"
-              onClick={handleCopyInvite}
-              className={`rounded-xl px-4 py-2.5 font-mono text-xs font-black uppercase tracking-wider transition ${copiedLink
-                  ? "border border-emerald-400 bg-emerald-500/20 text-emerald-300"
-                  : "bg-sky-500 text-zinc-950 shadow-lg shadow-sky-500/20 hover:bg-sky-400"
-                }`}
-            >
-              {copiedLink ? "✓ Invite Link Copied — Send to Friends!" : "Copy Invite Link"}
-            </button>
           </div>
 
-          <div className="flex items-center gap-3">
-            <div className="hidden items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 p-1 font-mono text-[11px] sm:flex">
-              {(["LOW", "MEDIUM", "HIGH"] as GraphicsPreset[]).map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => {
-                    setGraphicsPreset(preset);
-                    saveGraphicsPreset(preset);
-                  }}
-                  className={`rounded px-2 py-1 font-bold ${graphicsPreset === preset
-                      ? "bg-zinc-200 text-zinc-950"
-                      : "text-zinc-400 hover:text-white"
+          <Link
+            href="/"
+            className={`border-2 border-black bg-white px-3.5 py-2 text-xs font-black uppercase hover:bg-black hover:text-white ${focusRing}`}
+          >
+            Leave
+          </Link>
+        </header>
+
+        <button
+          type="button"
+          onClick={handleCopyInvite}
+          className={`w-full border-2 border-black py-3 text-sm font-black uppercase shadow-[4px_4px_0_#000] transition active:translate-x-0.5 active:translate-y-0.5 active:shadow-none ${focusRing} ${copiedLink ? "bg-black text-yellow-300" : "bg-white text-black hover:bg-neutral-100"
+            }`}
+        >
+          {copiedLink ? "✓ Invite link copied — send to friends!" : "Copy invite link for friends"}
+        </button>
+
+        {notice && (
+          <p role="status" className="border-l-4 border-red-600 bg-neutral-100 px-3 py-2 text-xs font-bold">
+            {notice}
+          </p>
+        )}
+
+        {/* Starting Grid List */}
+        <div>
+          <p className="mb-1.5 text-sm font-bold">
+            Players ({room.players.length}/8) • {totalGridCars} total cars
+          </p>
+          <div className="space-y-1.5">
+            {room.players.map((p, idx) => (
+              <div
+                key={p.id}
+                className={`flex items-center justify-between border-2 border-black px-3 py-2 text-sm font-bold ${p.id === playerId ? "bg-black text-white" : "bg-white text-black"
+                  }`}
+              >
+                <span className="flex items-center gap-2">
+                  <span className="opacity-60">P{idx + 1}</span>
+                  <span
+                    className="h-3.5 w-3.5 border border-current"
+                    style={{ backgroundColor: p.color }}
+                  />
+                  <span>
+                    {p.displayName}
+                    {p.id === room.hostId && (
+                      <span className="ml-1.5 bg-yellow-300 px-1.5 py-0.5 text-[10px] font-black uppercase text-black">
+                        Host
+                      </span>
+                    )}
+                  </span>
+                </span>
+                <span
+                  className={`text-xs font-black uppercase ${!p.connected
+                      ? "text-red-500"
+                      : p.ready || p.id === room.hostId
+                        ? "text-emerald-500"
+                        : "opacity-50"
                     }`}
                 >
-                  {preset}
+                  {!p.connected ? "Rejoining" : p.ready || p.id === room.hostId ? "Ready" : "Waiting"}
+                </span>
+              </div>
+            ))}
+            {room.effectiveAiCount > 0 && (
+              <p className="border-2 border-dashed border-neutral-400 px-3 py-2 text-xs font-bold text-neutral-600">
+                + {room.effectiveAiCount} AI cars fill the remaining grid spots
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* Car Color */}
+        <div>
+          <p className="mb-1.5 text-sm font-bold">Your car color</p>
+          <div className="grid grid-cols-4 gap-1.5">
+            {TEAM_COLORS.map((c) => {
+              const active = me?.color === c.hex;
+              return (
+                <button
+                  key={c.hex}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => handlePickColor(c.hex)}
+                  className={`flex items-center gap-1.5 border-2 px-2 py-1.5 text-xs font-bold ${focusRing} ${active ? "border-black bg-black text-white" : "border-neutral-300 bg-white hover:border-black"
+                    }`}
+                >
+                  <span className="h-3 w-3 shrink-0" style={{ backgroundColor: c.hex }} />
+                  <span className="truncate">{c.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Compact Race Rules */}
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <p className="mb-1 text-xs font-bold uppercase">Laps</p>
+            <div className="grid grid-cols-4 gap-1">
+              {RACE_DEFAULTS.SPRINT_LAP_OPTIONS.map((laps) => (
+                <button
+                  key={laps}
+                  type="button"
+                  disabled={!isHost}
+                  onClick={() => updateSettings({ totalLaps: laps })}
+                  className={`border-2 border-black py-1.5 text-xs font-black disabled:opacity-50 ${focusRing} ${room.settings.totalLaps === laps ? "bg-black text-yellow-300" : "bg-white"
+                    }`}
+                >
+                  {laps}
                 </button>
               ))}
             </div>
+          </div>
 
-            <Link
-              href="/"
-              className="rounded-lg border border-zinc-800 bg-zinc-900 px-3.5 py-2 font-mono text-xs font-bold text-zinc-400 transition hover:border-zinc-600 hover:text-white"
+          <div>
+            <p className="mb-1 text-xs font-bold uppercase">Pit stops</p>
+            <div className="grid grid-cols-3 gap-1">
+              {[0, 1, 2].map((stops) => (
+                <button
+                  key={stops}
+                  type="button"
+                  disabled={!isHost}
+                  onClick={() => updateSettings({ mandatoryPitStops: stops })}
+                  className={`border-2 border-black py-1.5 text-xs font-black disabled:opacity-50 ${focusRing} ${room.settings.mandatoryPitStops === stops
+                      ? "bg-black text-yellow-300"
+                      : "bg-white"
+                    }`}
+                >
+                  {stops === 0 ? "Off" : `${stops}x`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <p className="mb-1 text-xs font-bold uppercase">AI backfill</p>
+            <button
+              type="button"
+              disabled={!isHost}
+              onClick={() => updateSettings({ autoBackfill: !room.settings.autoBackfill })}
+              className={`w-full border-2 border-black py-1.5 text-xs font-black uppercase disabled:opacity-50 ${focusRing} ${room.settings.autoBackfill ? "bg-black text-yellow-300" : "bg-white"
+                }`}
             >
-              Leave
-            </Link>
+              {room.settings.autoBackfill ? "Auto-fill to 10" : `Manual (+${room.settings.aiCount})`}
+            </button>
+          </div>
+
+          <div>
+            <p className="mb-1 text-xs font-bold uppercase">AI speed</p>
+            <div className="grid grid-cols-3 gap-1">
+              {(["CLUB", "PRO", "ACE"] as AiDifficultyTier[]).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  disabled={!isHost}
+                  onClick={() => updateSettings({ aiDifficulty: d })}
+                  className={`border-2 border-black py-1.5 text-[11px] font-black disabled:opacity-50 ${focusRing} ${room.settings.aiDifficulty === d ? "bg-black text-yellow-300" : "bg-white"
+                    }`}
+                >
+                  {d}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
-      </header>
 
-      <main className="mx-auto max-w-6xl px-6 py-6">
-        {notice && (
-          <div className="mb-5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 font-mono text-xs text-amber-300">
-            {notice}
-          </div>
+        {/* Main CTA */}
+        {isHost ? (
+          <button
+            type="button"
+            onClick={handleStartRace}
+            className={`${startButton} ${displayFont.className}`}
+          >
+            Start race ({totalGridCars} cars)
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleToggleReady}
+            className={`block w-full -skew-x-6 border-2 border-black px-6 py-4 text-center text-2xl font-black uppercase italic shadow-[6px_6px_0_#000] transition ${displayFont.className} ${focusRing} ${me?.ready ? "bg-black text-yellow-300" : "bg-yellow-300 text-black hover:bg-yellow-200"
+              }`}
+          >
+            {me?.ready ? "✓ Ready — waiting for host" : "Click to ready up"}
+          </button>
         )}
 
-        <div className="grid gap-6 lg:grid-cols-12">
-          <section className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#11141c]/90 p-5 shadow-xl lg:col-span-4">
-            <div>
-              <div className="flex items-center justify-between">
-                <h2 className="font-mono text-xs font-bold uppercase tracking-wider text-zinc-400">
-                  Starting Grid ({totalGridCars} Cars)
-                </h2>
-                <span className="font-mono text-[11px] text-emerald-400">
-                  {readyCount}/{room.players.length} Ready
-                </span>
-              </div>
+        <footer className="mt-auto flex items-center gap-1 pt-2 text-sm text-neutral-600">
+          <span className="mr-2 font-bold text-black">Graphics</span>
+          {(["LOW", "MEDIUM", "HIGH"] as GraphicsPreset[]).map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              aria-pressed={graphicsPreset === preset}
+              onClick={() => {
+                setGraphicsPreset(preset);
+                saveGraphicsPreset(preset);
+              }}
+              className={`border-2 border-black px-3 py-1 text-xs font-black uppercase ${focusRing} ${graphicsPreset === preset ? "bg-black text-white" : "bg-white text-black"
+                }`}
+            >
+              {preset.toLowerCase()}
+            </button>
+          ))}
+        </footer>
+      </main>
 
-              <div className="mt-3 space-y-2">
-                {room.players.map((p, idx) => (
-                  <div
-                    key={p.id}
-                    className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 font-mono text-xs ${p.id === playerId
-                        ? "border-sky-500/40 bg-sky-500/10"
-                        : "border-zinc-800 bg-zinc-950"
-                      }`}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <span className="w-5 text-zinc-500">P{idx + 1}</span>
-                      <span
-                        className="h-3.5 w-3.5 rounded-full border border-white/40"
-                        style={{ backgroundColor: p.color }}
-                      />
-                      <span className="font-bold text-white">
-                        {p.displayName}
-                        {p.id === room.hostId && (
-                          <span className="ml-1.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] text-amber-300">
-                            HOST
-                          </span>
-                        )}
-                      </span>
-                    </div>
-                    <span
-                      className={`text-[10px] font-bold ${!p.connected
-                          ? "text-red-400"
-                          : p.ready || p.id === room.hostId
-                            ? "text-emerald-400"
-                            : "text-zinc-500"
-                        }`}
-                    >
-                      {!p.connected
-                        ? "RECONNECTING"
-                        : p.ready || p.id === room.hostId
-                          ? "READY"
-                          : "WAITING"}
-                    </span>
-                  </div>
-                ))}
+      {/* RIGHT RED TRACK STAGE */}
+      <section
+        aria-label="Track"
+        className="flex min-h-[34rem] flex-col gap-4 bg-red-600 p-5 text-white sm:p-10 lg:sticky lg:top-0 lg:h-screen"
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="text-xs font-black uppercase tracking-widest text-yellow-300">
+              {isHost
+                ? `Pick track (${activeTrackIdx + 1}/${TRACK_LIST.length})`
+                : "Host selected track"}
+            </p>
+            <h2
+              className={`${displayFont.className} text-5xl font-black uppercase italic leading-none sm:text-6xl`}
+            >
+              {activeTrack.name}
+            </h2>
+            <p className="mt-1.5 text-base font-bold text-white/90">
+              {activeTrack.difficulty} • {room.settings.totalLaps} laps
+            </p>
+          </div>
 
-                {room.effectiveAiCount > 0 && (
-                  <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-950/50 px-3.5 py-2.5 font-mono text-[11px] text-zinc-400">
-                    + <strong className="text-emerald-400">{room.effectiveAiCount} AI Rivals</strong>{" "}
-                    will backfill the remaining grid slots ({room.settings.aiDifficulty} pace)
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-5 border-t border-white/10 pt-4">
-                <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                  Pick Your Car Color
-                </div>
-                <div className="mt-2.5 grid grid-cols-4 gap-2">
-                  {TEAM_COLORS.map((c) => {
-                    const active = me?.color === c.hex;
-                    return (
-                      <button
-                        key={c.hex}
-                        type="button"
-                        onClick={() => handlePickColor(c.hex)}
-                        className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 font-mono text-[10px] transition ${active
-                            ? "border-white bg-zinc-800 font-bold text-white"
-                            : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-600"
-                          }`}
-                      >
-                        <span
-                          className="h-3 w-3 shrink-0 rounded-full"
-                          style={{ backgroundColor: c.hex }}
-                        />
-                        <span className="truncate">{c.name}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            {!isHost && (
+          {isHost && (
+            <div className="flex shrink-0 gap-2 pt-2">
               <button
                 type="button"
-                onClick={handleToggleReady}
-                className={`mt-5 w-full rounded-xl py-3.5 font-mono text-xs font-black uppercase tracking-wider transition ${me?.ready
-                    ? "border border-emerald-500/50 bg-emerald-500/20 text-emerald-300"
-                    : "bg-emerald-500 text-zinc-950 hover:bg-emerald-400"
+                aria-label="Previous track"
+                onClick={() => cycleTrack(-1)}
+                className={`flex h-12 w-12 items-center justify-center border-2 border-black bg-white text-2xl font-black text-black shadow-[4px_4px_0_#000] transition hover:bg-yellow-300 ${focusRing}`}
+              >
+                ‹
+              </button>
+              <button
+                type="button"
+                aria-label="Next track"
+                onClick={() => cycleTrack(1)}
+                className={`flex h-12 w-12 items-center justify-center border-2 border-black bg-white text-2xl font-black text-black shadow-[4px_4px_0_#000] transition hover:bg-yellow-300 ${focusRing}`}
+              >
+                ›
+              </button>
+            </div>
+          )}
+        </div>
+
+        <CircuitOutline
+          trackId={room.settings.trackId}
+          accent="#ffffff"
+          dotColor="#fde047"
+          animated
+          className="min-h-48 w-full flex-1"
+        />
+
+        <p className="max-w-xl text-sm font-medium text-white/95 sm:text-base">
+          {activeTrack.description}
+        </p>
+
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {TRACK_LIST.map((t, i) => {
+            const active = room.settings.trackId === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                disabled={!isHost}
+                aria-pressed={active}
+                onClick={() => updateSettings({ trackId: t.id as CircuitId })}
+                className={`border-2 px-3 py-2 text-left transition disabled:cursor-default ${focusRing} ${active
+                    ? "border-black bg-yellow-300 text-black shadow-[4px_4px_0_#000]"
+                    : "border-white/70 bg-red-700/40 text-white hover:border-white hover:bg-black/25 disabled:opacity-60"
                   }`}
               >
-                {me?.ready ? "✓ READY — WAITING FOR HOST" : "CLICK TO READY UP"}
-              </button>
-            )}
-          </section>
-
-          <section className="flex flex-col justify-between space-y-5 rounded-2xl border border-white/10 bg-[#11141c]/90 p-5 shadow-xl lg:col-span-8">
-            <div className="space-y-5">
-              <div className="flex items-center justify-between">
-                <h2 className="font-mono text-xs font-bold uppercase tracking-wider text-zinc-400">
-                  Circuit &amp; Sprint Settings
-                </h2>
-                <span className="font-mono text-[11px] text-zinc-500">
-                  {isHost ? "You are the Host" : "Host configures the race"}
+                <span className="block text-[10px] font-black uppercase opacity-75">
+                  0{i + 1} • {t.difficulty}
                 </span>
-              </div>
-
-              <div className="grid gap-3 md:grid-cols-3">
-                {TRACK_LIST.map((t) => {
-                  const selected = room.settings.trackId === t.id;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      disabled={!isHost}
-                      onClick={() => updateSettings({ trackId: t.id as CircuitId })}
-                      className={`rounded-xl border-2 p-3 text-left transition ${selected
-                          ? "border-red-500 bg-red-600/15"
-                          : "border-zinc-800 bg-zinc-950/90 hover:border-zinc-700"
-                        } disabled:cursor-default`}
-                    >
-                      <div className="flex items-center justify-between font-mono text-[10px] font-bold uppercase">
-                        <span className="text-zinc-400">{t.shortLabel}</span>
-                        <span
-                          className={
-                            t.difficulty === "Extreme"
-                              ? "text-red-400"
-                              : t.difficulty === "Hard"
-                                ? "text-amber-400"
-                                : "text-emerald-400"
-                          }
-                        >
-                          {t.difficulty}
-                        </span>
-                      </div>
-                      <div className={`${displayFont.className} mt-0.5 text-lg font-bold text-white`}>
-                        {t.name}
-                      </div>
-                      <div className="mt-2 rounded-lg bg-zinc-900/70 px-2 py-1.5">
-                        <CircuitOutline
-                          trackId={t.id}
-                          accent={selected ? "#ef4444" : "#71717a"}
-                          animated={selected}
-                          className="h-16 w-full"
-                        />
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <div className="font-mono text-[11px] font-bold uppercase text-zinc-400">
-                    Race Laps
-                  </div>
-                  <div className="mt-1.5 grid grid-cols-4 gap-1.5 font-mono">
-                    {RACE_DEFAULTS.SPRINT_LAP_OPTIONS.map((laps) => (
-                      <button
-                        key={laps}
-                        type="button"
-                        disabled={!isHost}
-                        onClick={() => updateSettings({ totalLaps: laps })}
-                        className={`rounded-lg py-2 text-xs font-bold transition ${room.settings.totalLaps === laps
-                            ? "bg-red-600 text-white"
-                            : "bg-zinc-950 text-zinc-400 hover:bg-zinc-800"
-                          }`}
-                      >
-                        {laps}L
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="font-mono text-[11px] font-bold uppercase text-zinc-400">
-                    Mandatory Pit Stops
-                  </div>
-                  <div className="mt-1.5 grid grid-cols-3 gap-1.5 font-mono">
-                    {[0, 1, 2].map((stops) => (
-                      <button
-                        key={stops}
-                        type="button"
-                        disabled={!isHost}
-                        onClick={() => updateSettings({ mandatoryPitStops: stops })}
-                        className={`rounded-lg py-2 text-xs font-bold transition ${room.settings.mandatoryPitStops === stops
-                            ? "bg-amber-400 text-zinc-950"
-                            : "bg-zinc-950 text-zinc-400 hover:bg-zinc-800"
-                          }`}
-                      >
-                        {stops === 0 ? "OFF" : `${stops}x`}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between font-mono text-[11px] font-bold uppercase text-zinc-400">
-                    <span>AI Grid Backfill</span>
-                    <button
-                      type="button"
-                      disabled={!isHost}
-                      onClick={() => updateSettings({ autoBackfill: !room.settings.autoBackfill })}
-                      className={`rounded px-2 py-0.5 text-[10px] font-bold ${room.settings.autoBackfill
-                          ? "bg-emerald-500/20 text-emerald-300"
-                          : "bg-zinc-800 text-zinc-400"
-                        }`}
-                    >
-                      {room.settings.autoBackfill ? "AUTO-FILL TO 10" : "MANUAL"}
-                    </button>
-                  </div>
-                  <div className="mt-1.5 grid grid-cols-4 gap-1.5 font-mono">
-                    {[0, 4, 6, 8].map((ai) => (
-                      <button
-                        key={ai}
-                        type="button"
-                        disabled={!isHost || room.settings.autoBackfill}
-                        onClick={() => updateSettings({ aiCount: ai })}
-                        className={`rounded-lg py-2 text-xs font-bold disabled:opacity-40 ${!room.settings.autoBackfill && room.settings.aiCount === ai
-                            ? "bg-emerald-500 text-zinc-950"
-                            : "bg-zinc-950 text-zinc-400"
-                          }`}
-                      >
-                        {ai === 0 ? "PvP" : `+${ai} AI`}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="font-mono text-[11px] font-bold uppercase text-zinc-400">
-                    AI Pace
-                  </div>
-                  <div className="mt-1.5 grid grid-cols-3 gap-1.5 font-mono">
-                    {(["CLUB", "PRO", "ACE"] as AiDifficultyTier[]).map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        disabled={!isHost}
-                        onClick={() => updateSettings({ aiDifficulty: d })}
-                        className={`rounded-lg py-2 text-xs font-bold ${room.settings.aiDifficulty === d
-                            ? "bg-sky-500 text-zinc-950"
-                            : "bg-zinc-950 text-zinc-400"
-                          }`}
-                      >
-                        {d}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {isHost ? (
-              <button
-                type="button"
-                onClick={handleStartRace}
-                className="w-full rounded-xl bg-red-600 py-4 font-mono text-sm font-black uppercase tracking-widest text-white shadow-lg shadow-red-600/30 transition hover:bg-red-500"
-              >
-                LAUNCH GRAND PRIX ({totalGridCars} CARS ON GRID) →
+                <span className={`${displayFont.className} block truncate text-lg font-black uppercase italic leading-tight`}>
+                  {t.shortLabel}
+                </span>
               </button>
-            ) : (
-              <div className="rounded-xl border border-white/10 bg-zinc-950 py-4 text-center font-mono text-xs text-zinc-300">
-                Waiting for host to start the {room.settings.totalLaps}-lap race...
-              </div>
-            )}
-          </section>
+            );
+          })}
         </div>
-      </main>
+      </section>
     </div>
   );
 }

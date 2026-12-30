@@ -1,5 +1,11 @@
 // apps/web/src/engine/tracks/circuits.ts
-import { RACE_DEFAULTS, type Checkpoint, type CircuitId, type TrackData, type Vec2 } from "@apex/shared";
+import {
+  RACE_DEFAULTS,
+  type Checkpoint,
+  type CircuitId,
+  type TrackData,
+  type Vec2,
+} from "@apex/shared";
 
 export type TrackId = CircuitId;
 
@@ -194,6 +200,285 @@ const RAW_TRACKS: Record<TrackId, Omit<ExtendedTrackData, "checkpoints">> = {
     pitBoxIndex: 3,
     startGrid: makeStartGrid(-1900, 26, 12),
   },
+
+  // Image 1: Tightening spiral T1-T3 + technical midfield + massive back straight into T14 hairpin
+  "jade-snail": {
+    id: "jade-snail",
+    shortLabel: "JADE DRAGON",
+    name: "Jade Dragon International",
+    country: "Spiral T1 & Ultra-Long Straight (~72s Lap)",
+    difficulty: "Hard",
+    description:
+      "Iconic tightening snail-shell opening spiral, flowing technical infield, massive slipstream back straight, and heavy Turn 14 braking hairpin.",
+    skyColor: "#8fb8d8",
+    totalLapsDefault: RACE_DEFAULTS.DEFAULT_LAPS,
+    trackWidth: 166,
+    kerbWidth: 16,
+    pitWall: { x: 0, y: -2080, length: 2250 },
+    grandstand: { x: 0, y: -2390, length: 980 },
+    centerline: [
+      { x: -2350, y: -2200 },
+      { x: 0, y: -2200 },
+      { x: 2350, y: -2200 },
+      // Opening snail-shell spiral
+      { x: 3350, y: -2080 },
+      { x: 4050, y: -1380 },
+      { x: 3450, y: -680 },
+      { x: 2750, y: -980 },
+      { x: 2450, y: -320 },
+      // Technical infield esses
+      { x: 3350, y: 150 },
+      { x: 3750, y: 850 },
+      { x: 2600, y: 1020 },
+      { x: 1750, y: 420 },
+      { x: 1100, y: 1180 },
+      { x: 1800, y: 1780 },
+      // Entry loop onto massive back straight
+      { x: 2950, y: 1950 },
+      { x: 3550, y: 2550 },
+      { x: 2750, y: 3050 },
+      { x: 550, y: 3050 },
+      { x: -1950, y: 3050 },
+      // T14 sharp hairpin back to main straight
+      { x: -3650, y: 2900 },
+      { x: -4050, y: 2320 },
+      { x: -3350, y: 1880 },
+      { x: -2950, y: 850 },
+      { x: -3450, y: -550 },
+      { x: -3200, y: -1850 },
+    ],
+    pitLane: [
+      { x: -1900, y: -2170 },
+      { x: -1320, y: -2005 },
+      { x: -560, y: -2005 },
+      { x: 0, y: -2005 },
+      { x: 560, y: -2005 },
+      { x: 1320, y: -2005 },
+      { x: 1950, y: -2175 },
+    ],
+    pitBoxIndex: 3,
+    startGrid: makeStartGrid(-2200, 34, 12),
+  },
+
+  // Image 2: Twin parallel straights + sharp chicanes + winding marina final sector
+  "dune-bay": {
+    id: "dune-bay",
+    shortLabel: "DUNE BAY",
+    name: "Dune Bay Marina Circuit",
+    country: "Twin Straights & Technical Marina (~70s Lap)",
+    difficulty: "Hard",
+    description:
+      "Hard-braking chicanes feed twin full-throttle parallel straights before diving into a tight, precision-demanding marina complex.",
+    skyColor: "#93bce0",
+    totalLapsDefault: RACE_DEFAULTS.DEFAULT_LAPS,
+    trackWidth: 158,
+    kerbWidth: 16,
+    pitWall: { x: 0, y: -2080, length: 2250 },
+    grandstand: { x: 0, y: -2390, length: 980 },
+    centerline: [
+      { x: -2450, y: -2200 },
+      { x: 0, y: -2200 },
+      { x: 2450, y: -2200 },
+      // T1-T6 opening sequence
+      { x: 3150, y: -2050 },
+      { x: 3450, y: -1480 },
+      { x: 4050, y: -1350 },
+      { x: 4350, y: -550 },
+      { x: 3950, y: 450 },
+      // First long back straight into tight hairpin
+      { x: 3950, y: 1450 },
+      { x: 3350, y: 2250 },
+      { x: 2550, y: 2050 },
+      { x: 2250, y: 1380 },
+      // Parallel return straight into marina complex
+      { x: 1050, y: 1180 },
+      { x: -250, y: 1380 },
+      { x: -1550, y: 1280 },
+      { x: -2450, y: 1920 },
+      { x: -3350, y: 1650 },
+      { x: -3650, y: 680 },
+      { x: -2950, y: 80 },
+      { x: -3650, y: -720 },
+      { x: -3400, y: -1750 },
+      { x: -2950, y: -2120 },
+    ],
+    pitLane: [
+      { x: -1900, y: -2170 },
+      { x: -1320, y: -2005 },
+      { x: -560, y: -2005 },
+      { x: 0, y: -2005 },
+      { x: 560, y: -2005 },
+      { x: 1320, y: -2005 },
+      { x: 1950, y: -2175 },
+    ],
+    pitBoxIndex: 3,
+    startGrid: makeStartGrid(-2200, 34, 12),
+  },
+
+  // Image 3: Long sweeping T3 + sharp T5 hairpin + winding stadium T10-T13 finale
+  "solaris-gp": {
+    id: "solaris-gp",
+    shortLabel: "SOLARIS GP",
+    name: "Solaris Circuit",
+    country: "High-Aero Balance & Stadium Esses (~66s Lap)",
+    difficulty: "Medium",
+    description:
+      "The ultimate chassis test: long high-speed sweeping right-hander, heavy braking hairpin, fast downhill back straight, and tight stadium twisties.",
+    skyColor: "#9cc2e6",
+    totalLapsDefault: RACE_DEFAULTS.DEFAULT_LAPS,
+    trackWidth: 162,
+    kerbWidth: 16,
+    pitWall: { x: 0, y: -2080, length: 2300 },
+    grandstand: { x: 0, y: -2390, length: 1000 },
+    centerline: [
+      { x: -2600, y: -2200 },
+      { x: 0, y: -2200 },
+      { x: 2600, y: -2200 },
+      // Sweeping long right T1-T3
+      { x: 3550, y: -1980 },
+      { x: 4150, y: -1180 },
+      { x: 3950, y: -220 },
+      // T4 sharp right & T5 hairpin
+      { x: 3150, y: 280 },
+      { x: 2450, y: -250 },
+      { x: 1950, y: 480 },
+      { x: 2750, y: 1180 },
+      { x: 2250, y: 2050 },
+      // Long straight into stadium section
+      { x: 1050, y: 2250 },
+      { x: -650, y: 2280 },
+      { x: -2250, y: 2220 },
+      { x: -3250, y: 1850 },
+      { x: -3450, y: 1080 },
+      { x: -2650, y: 750 },
+      { x: -2950, y: -150 },
+      { x: -3950, y: -520 },
+      { x: -3850, y: -1650 },
+      { x: -3300, y: -2120 },
+    ],
+    pitLane: [
+      { x: -1950, y: -2170 },
+      { x: -1350, y: -2005 },
+      { x: -580, y: -2005 },
+      { x: 0, y: -2005 },
+      { x: 580, y: -2005 },
+      { x: 1350, y: -2005 },
+      { x: 2000, y: -2175 },
+    ],
+    pitBoxIndex: 3,
+    startGrid: makeStartGrid(-2200, 34, 12),
+  },
+
+  // Image 4: Huge flat-out back straight + T4 hairpin + flowing multi-apex parabola
+  "lotus-crown": {
+    id: "lotus-crown",
+    shortLabel: "LOTUS CROWN",
+    name: "Lotus Crown Grand Prix",
+    country: "Elevation Flow & Multi-Apex Parabola (~71s Lap)",
+    difficulty: "Hard",
+    description:
+      "Flat-out straight diving into a massive T4 braking zone, lightning-fast mid-sector esses, and a thrilling multi-apex sweeping parabola.",
+    skyColor: "#8cb6dc",
+    totalLapsDefault: RACE_DEFAULTS.DEFAULT_LAPS,
+    trackWidth: 164,
+    kerbWidth: 16,
+    pitWall: { x: 0, y: -2080, length: 2250 },
+    grandstand: { x: 0, y: -2390, length: 980 },
+    centerline: [
+      { x: -2450, y: -2200 },
+      { x: 0, y: -2200 },
+      { x: 2450, y: -2200 },
+      // T1-T3 drop onto huge back straight
+      { x: 3350, y: -2050 },
+      { x: 3650, y: -1350 },
+      { x: 4350, y: -850 },
+      { x: 4450, y: 450 },
+      { x: 4150, y: 1850 },
+      // T4 hairpin -> T5-T9 flowing esses
+      { x: 3450, y: 2550 },
+      { x: 2350, y: 2450 },
+      { x: 1750, y: 1650 },
+      { x: 1050, y: 1950 },
+      { x: 350, y: 1150 },
+      { x: -350, y: 1550 },
+      // Iconic sweeping multi-apex parabola
+      { x: -1150, y: 2250 },
+      { x: -2550, y: 2350 },
+      { x: -3750, y: 1750 },
+      { x: -4150, y: 650 },
+      { x: -3850, y: -650 },
+      { x: -3450, y: -1820 },
+    ],
+    pitLane: [
+      { x: -1900, y: -2170 },
+      { x: -1320, y: -2005 },
+      { x: -560, y: -2005 },
+      { x: 0, y: -2005 },
+      { x: 560, y: -2005 },
+      { x: 1320, y: -2005 },
+      { x: 1950, y: -2175 },
+    ],
+    pitBoxIndex: 3,
+    startGrid: makeStartGrid(-2200, 34, 12),
+  },
+
+  // Image 5: 16-turn technical rhythm circuit with T1 hairpin, T7 loop, flowing esses & final chicane loop
+  "monarch-gp": {
+    id: "monarch-gp",
+    shortLabel: "MONARCH GP",
+    name: "Monarch Circuit",
+    country: "16-Turn Technical Gauntlet (~74s Lap)",
+    difficulty: "Extreme",
+    description:
+      "A demanding 16-corner masterpiece mixing a sharp T1 hairpin, fast looping midfield, rhythmic esses, and a dramatic final hairpin chicane.",
+    skyColor: "#89b2d8",
+    totalLapsDefault: RACE_DEFAULTS.DEFAULT_LAPS,
+    trackWidth: 156,
+    kerbWidth: 16,
+    pitWall: { x: 0, y: -2080, length: 2250 },
+    grandstand: { x: 0, y: -2390, length: 960 },
+    centerline: [
+      { x: -2500, y: -2200 },
+      { x: 0, y: -2200 },
+      { x: 2500, y: -2200 },
+      // T1 hairpin -> T2-T3 sweeping loop
+      { x: 3550, y: -2050 },
+      { x: 3950, y: -1350 },
+      { x: 3150, y: -850 },
+      { x: 2250, y: -1080 },
+      { x: 1950, y: -350 },
+      // Diagonal fast run -> T7 loop
+      { x: 2550, y: 480 },
+      { x: 3650, y: 1150 },
+      { x: 3850, y: 2150 },
+      { x: 2950, y: 2750 },
+      // Flowing T8-T12 esses
+      { x: 1750, y: 2650 },
+      { x: 1050, y: 2050 },
+      { x: 150, y: 2580 },
+      { x: -850, y: 2180 },
+      { x: -1750, y: 2680 },
+      // Bottom straight -> T14-T16 final loop
+      { x: -2850, y: 2480 },
+      { x: -3650, y: 1780 },
+      { x: -3250, y: 950 },
+      { x: -2450, y: 680 },
+      { x: -2950, y: -250 },
+      { x: -3650, y: -1150 },
+      { x: -3350, y: -1980 },
+    ],
+    pitLane: [
+      { x: -1900, y: -2170 },
+      { x: -1320, y: -2005 },
+      { x: -560, y: -2005 },
+      { x: 0, y: -2005 },
+      { x: 560, y: -2005 },
+      { x: 1320, y: -2005 },
+      { x: 1950, y: -2175 },
+    ],
+    pitBoxIndex: 3,
+    startGrid: makeStartGrid(-2200, 34, 12),
+  },
 };
 
 export const TRACK_LIST = Object.values(RAW_TRACKS);
@@ -300,7 +585,6 @@ export function buildTrackById(trackId: TrackId = "apex-gp"): BuiltTrack {
     });
   }
 
-  // Start / Finish timing line spans both main straight & pit lane
   const pitLineY = raw.pitLane[raw.pitBoxIndex].y;
   const cp0 = checkpoints[0];
   const minY = Math.min(cp0.a.y, cp0.b.y, pitLineY - 60);

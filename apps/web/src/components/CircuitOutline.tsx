@@ -6,13 +6,17 @@ import { buildTrackById, type TrackId } from "@/engine/tracks/circuits";
 
 export function CircuitOutline({
   trackId,
-  accent = "#ef4444",
+  accent = "#ffffff",
+  dotColor = "#fde047",
   animated = false,
+  onRedStage = true,
   className = "h-28 w-full",
 }: {
   trackId: TrackId;
   accent?: string;
+  dotColor?: string;
   animated?: boolean;
+  onRedStage?: boolean;
   className?: string;
 }) {
   const track = useMemo(() => buildTrackById(trackId), [trackId]);
@@ -23,7 +27,7 @@ export function CircuitOutline({
     setDotIdx(0);
     const id = setInterval(() => {
       setDotIdx((prev) => (prev + 4) % track.samples.length);
-    }, 36);
+    }, 34);
     return () => clearInterval(id);
   }, [track, animated]);
 
@@ -47,46 +51,44 @@ export function CircuitOutline({
 
   return (
     <svg viewBox={viewBox} className={className} aria-hidden="true">
+      {/* Pit lane */}
       <polyline
         points={pitPoints}
         fill="none"
-        stroke="#52525b"
-        strokeWidth="120"
+        stroke={onRedStage ? "#000000" : "#52525b"}
+        strokeWidth="115"
         strokeLinecap="round"
+        opacity={onRedStage ? 0.55 : 1}
       />
+      {/* Hard-edged bold outer track ribbon */}
+      <polygon
+        points={mainPoints}
+        fill="none"
+        stroke="#000000"
+        strokeWidth={onRedStage ? 270 : 210}
+        strokeLinejoin="round"
+      />
+      {/* Crisp inner racing line */}
       <polygon
         points={mainPoints}
         fill="none"
         stroke={accent}
-        strokeWidth="260"
-        strokeLinejoin="round"
-        opacity="0.16"
-      />
-      <polygon
-        points={mainPoints}
-        fill="none"
-        stroke="#27272a"
-        strokeWidth="175"
+        strokeWidth="58"
         strokeLinejoin="round"
       />
-      <polygon
-        points={mainPoints}
-        fill="none"
-        stroke="#e4e4e7"
-        strokeWidth="46"
-        strokeLinejoin="round"
-      />
-      <circle cx={sfPt.x} cy={sfPt.y} r="120" fill="#ffffff" />
+      {/* Start / finish line marker */}
+      <circle cx={sfPt.x} cy={sfPt.y} r="135" fill="#ffffff" stroke="#000000" strokeWidth="45" />
+      {/* Animated car dot */}
       {animated && (
         <>
-          <circle cx={activePt.x} cy={activePt.y} r="240" fill={accent} opacity="0.28" />
+          <circle cx={activePt.x} cy={activePt.y} r="250" fill={dotColor} opacity="0.32" />
           <circle
             cx={activePt.x}
             cy={activePt.y}
-            r="140"
-            fill={accent}
-            stroke="#ffffff"
-            strokeWidth="36"
+            r="155"
+            fill={dotColor}
+            stroke="#000000"
+            strokeWidth="44"
           />
         </>
       )}

@@ -25,17 +25,18 @@ import { GrandPrixRace } from "@/components/GrandPrixRace";
 
 const displayFont = Saira_Semi_Condensed({
   subsets: ["latin"],
-  weight: ["500", "600", "700"],
+  weight: ["600", "700", "900"],
 });
 
-const SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL ?? "http://localhost:4000";
+const focusRing =
+  "focus-visible:outline focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-sky-500";
+const startButton = `block w-full -skew-x-6 bg-yellow-300 px-6 py-4 text-center text-3xl font-black uppercase italic text-black shadow-[6px_6px_0_#000] transition hover:bg-yellow-200 active:translate-x-1 active:translate-y-1 active:shadow-none ${focusRing}`;
 
 function formatCountdown(resetsAtMs: number): string {
   const diff = Math.max(0, Math.floor((resetsAtMs - Date.now()) / 1000));
   const h = Math.floor(diff / 3600);
   const m = Math.floor((diff % 3600) / 60);
-  const s = diff % 60;
-  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  return `${h}h ${m}m ${diff % 60}s`;
 }
 
 export default function DailyTimeTrialPage() {
@@ -48,7 +49,7 @@ export default function DailyTimeTrialPage() {
   });
   const [displayName, setDisplayName] = useState("Racer");
   const [graphicsPreset, setGraphicsPreset] = useState<GraphicsPreset>("MEDIUM");
-  const [countdown, setCountdown] = useState("--:--:--");
+  const [countdown, setCountdown] = useState("");
   const [racing, setRacing] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [offlineMode, setOfflineMode] = useState(false);
@@ -109,8 +110,8 @@ export default function DailyTimeTrialPage() {
         setBoard(data.board);
         setStatusMsg(
           data.improved
-            ? `NEW DAILY PB! Ranked #${data.rank} on today's global leaderboard!`
-            : `Lap recorded (${formatLapTime(lapTimeMs)}) • Current Rank: #${data.rank}`
+            ? `NEW PB! RANKED #${data.rank} TODAY`
+            : `LAP SET (${formatLapTime(lapTimeMs)}) • RANK #${data.rank}`
         );
       } catch {
         // Offline personal-best ghost still works
@@ -141,7 +142,7 @@ export default function DailyTimeTrialPage() {
           }}
         />
         {statusMsg && (
-          <div className="pointer-events-none fixed top-16 left-1/2 z-50 -translate-x-1/2 rounded-lg border border-emerald-500/50 bg-zinc-950/90 px-4 py-2 font-mono text-xs text-emerald-300">
+          <div className="pointer-events-none fixed top-16 left-1/2 z-50 -translate-x-1/2 border-2 border-black bg-yellow-300 px-4 py-1.5 text-xs font-black uppercase text-black shadow-[4px_4px_0_#000]">
             {statusMsg}
           </div>
         )}
@@ -150,215 +151,150 @@ export default function DailyTimeTrialPage() {
   }
 
   return (
-    <div
-      className="min-h-screen bg-[#08090d] text-zinc-100"
-      style={{
-        backgroundImage:
-          "radial-gradient(ellipse at 20% 0%, rgba(250, 204, 21, 0.14), transparent 50%), linear-gradient(rgba(255,255,255,0.02) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px)",
-        backgroundSize: "100% 100%, 56px 56px, 56px 56px",
-      }}
-    >
-      {/* Top Bar */}
-      <header className="border-b border-white/10 bg-[#0b0d13]/85 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <div className="flex items-center gap-3">
-            <div className="h-8 w-1.5 -skew-x-12 bg-amber-400" />
-            <div>
-              <p className="font-mono text-[10px] font-bold uppercase tracking-[0.22em] text-amber-400">
-                Daily Circuit Challenge • {board.challenge.dateKey} UTC
-              </p>
-              <h1 className={`${displayFont.className} text-2xl font-bold text-white`}>
-                {track.data.name}
-              </h1>
-            </div>
+    <div className="min-h-screen bg-white text-black lg:grid lg:grid-cols-[minmax(22rem,2fr)_3fr]">
+      {/* LEFT WHITE COLUMN */}
+      <main className="flex flex-col gap-5 px-5 py-6 sm:px-10">
+        <header className="flex items-center justify-between gap-2">
+          <div>
+            <p className="text-xs font-black uppercase tracking-widest text-red-600">
+              Daily Challenge • {board.challenge.dateKey}
+            </p>
+            <h1 className={`${displayFont.className} text-4xl font-black uppercase italic leading-none`}>
+              Beat the Ghost
+            </h1>
+          </div>
+          <Link
+            href="/"
+            className={`border-2 border-black bg-white px-4 py-2 text-xs font-black uppercase hover:bg-black hover:text-white ${focusRing}`}
+          >
+            ← Home
+          </Link>
+        </header>
+
+        <label className="block text-sm font-bold">
+          Leaderboard name
+          <input
+            value={displayName}
+            onChange={(e) => {
+              setDisplayName(e.target.value);
+              setStoredDisplayName(e.target.value.trim() || "Racer");
+            }}
+            maxLength={18}
+            className={`mt-1 w-full border-2 border-black bg-white px-4 py-2.5 text-lg font-bold text-black ${focusRing}`}
+          />
+        </label>
+
+        <button
+          type="button"
+          onClick={() => {
+            setStatusMsg(null);
+            setRacing(true);
+          }}
+          className={`${startButton} ${displayFont.className}`}
+        >
+          Start 3-lap run
+        </button>
+
+        <p className="text-center text-sm font-bold text-neutral-600">
+          Same track &amp; weather for everyone • Resets in {countdown}
+        </p>
+
+        {/* Leaderboard */}
+        <div className="border-2 border-black">
+          <div className="flex items-center justify-between border-b-2 border-black bg-black px-3 py-2 text-white">
+            <span className="text-xs font-black uppercase tracking-wider">Today’s Top 25</span>
+            <button
+              type="button"
+              onClick={() => void loadBoard()}
+              className="text-xs font-bold text-yellow-300 underline hover:text-yellow-200"
+            >
+              Refresh
+            </button>
           </div>
 
-          <div className="flex items-center gap-3">
-            <div className="rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-1.5 font-mono text-xs">
-              <span className="text-zinc-400">RESETS IN </span>
-              <span className="font-black text-amber-300">{countdown}</span>
+          {board.entries.length === 0 ? (
+            <div className="p-6 text-center text-sm font-bold text-neutral-600">
+              No times set yet today. Hit <span className="text-black">Start 3-lap run</span> to set
+              P1 and become today’s ghost!
             </div>
-
-            <div className="hidden items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 p-1 font-mono text-[11px] sm:flex">
-              {(["LOW", "MEDIUM", "HIGH"] as GraphicsPreset[]).map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => {
-                    setGraphicsPreset(preset);
-                    saveGraphicsPreset(preset);
-                  }}
-                  className={`rounded px-2 py-1 font-bold ${graphicsPreset === preset
-                    ? "bg-zinc-200 text-zinc-950"
-                    : "text-zinc-400 hover:text-white"
+          ) : (
+            <div className="max-h-72 overflow-y-auto">
+              {board.entries.map((row) => (
+                <div
+                  key={row.playerId}
+                  className={`flex items-center justify-between border-b border-neutral-200 px-3 py-2 text-sm font-bold ${row.rank === 1 ? "bg-yellow-300 text-black" : ""
                     }`}
                 >
-                  {preset}
-                </button>
+                  <span className="flex items-center gap-2 truncate">
+                    <span className="w-7 font-black">#{row.rank}</span>
+                    <span className="truncate">{row.displayName}</span>
+                  </span>
+                  <span className="font-mono text-sm font-black">{formatLapTime(row.lapTimeMs)}</span>
+                </div>
               ))}
             </div>
+          )}
+        </div>
 
-            <Link
-              href="/"
-              className="rounded-lg border border-zinc-800 bg-zinc-900 px-3.5 py-2 font-mono text-xs font-bold text-zinc-300 hover:text-white"
+        {offlineMode && (
+          <p className="text-xs font-bold text-red-700">
+            Leaderboard unavailable right now — your personal-best ghost still works locally!
+          </p>
+        )}
+
+        <footer className="mt-auto flex items-center gap-1 pt-2 text-sm text-neutral-600">
+          <span className="mr-2 font-bold text-black">Graphics</span>
+          {(["LOW", "MEDIUM", "HIGH"] as GraphicsPreset[]).map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              aria-pressed={graphicsPreset === preset}
+              onClick={() => {
+                setGraphicsPreset(preset);
+                saveGraphicsPreset(preset);
+              }}
+              className={`border-2 border-black px-3 py-1 text-xs font-black uppercase ${focusRing} ${graphicsPreset === preset ? "bg-black text-white" : "bg-white text-black"
+                }`}
             >
-              ← HOME
-            </Link>
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-6xl px-6 py-7">
-        <div className="grid gap-6 lg:grid-cols-12">
-          {/* LEFT: Visual Track Card + Launch */}
-          <section className="flex flex-col justify-between space-y-5 rounded-2xl border border-amber-400/30 bg-[#11141c]/95 p-6 shadow-2xl lg:col-span-5">
-            <div className="space-y-4">
-              <div className="rounded-xl border border-white/5 bg-zinc-950/80 p-4">
-                <div className="flex items-center justify-between font-mono text-[11px]">
-                  <span className="font-bold text-amber-300">{track.data.shortLabel}</span>
-                  <span className="text-zinc-500">3-Lap Hotlap Shootout</span>
-                </div>
-                <CircuitOutline
-                  trackId={board.challenge.trackId}
-                  accent="#facc15"
-                  animated
-                  className="mt-2 h-36 w-full"
-                />
-              </div>
-
-              {/* Simple 3-step explanation for new players */}
-              <div className="space-y-2 rounded-xl border border-white/5 bg-zinc-950/70 p-3.5 text-xs text-zinc-300">
-                <div className="flex items-center gap-2">
-                  <span className="font-mono font-bold text-amber-400">01</span>
-                  <span>Identical track &amp; weather seed for every driver for 24 hours.</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono font-bold text-cyan-400">02</span>
-                  <span>
-                    {board.leaderName
-                      ? `Chase ${board.leaderName}'s glowing cyan #1 Ghost Car on track.`
-                      : "Set a clean lap to become today's #1 Ghost Car!"}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono font-bold text-emerald-400">03</span>
-                  <span>Stay within white lines — valid laps post automatically.</span>
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="daily-name"
-                  className="block font-mono text-[10px] font-bold uppercase tracking-widest text-zinc-400"
-                >
-                  Your Leaderboard Name
-                </label>
-                <input
-                  id="daily-name"
-                  value={displayName}
-                  onChange={(e) => {
-                    setDisplayName(e.target.value);
-                    setStoredDisplayName(e.target.value.trim() || "Racer");
-                  }}
-                  maxLength={18}
-                  className="mt-1.5 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-4 py-3 font-mono text-sm font-bold text-white outline-none focus:border-amber-400"
-                />
-              </div>
-            </div>
-
-            <div>
-              <button
-                type="button"
-                onClick={() => {
-                  setStatusMsg(null);
-                  setRacing(true);
-                }}
-                className="w-full rounded-xl bg-amber-400 py-4 font-mono text-sm font-black uppercase tracking-widest text-zinc-950 shadow-lg shadow-amber-400/25 transition hover:bg-amber-300"
-              >
-                START DAILY TIME TRIAL →
-              </button>
-
-              {offlineMode && (
-                <p className="mt-2.5 font-mono text-[11px] text-amber-300/80">
-                  Leaderboard server is offline — you can still practice and race your own
-                  personal-best ghost locally.
-                </p>
-              )}
-            </div>
-          </section>
-
-          {/* RIGHT: Global 24-Hour Leaderboard */}
-          <section className="rounded-2xl border border-white/10 bg-[#11141c]/95 p-6 shadow-2xl lg:col-span-7">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
-              <div>
-                <h2 className={`${displayFont.className} text-2xl font-bold text-white`}>
-                  24-Hour Global Leaderboard
-                </h2>
-                <p className="font-mono text-[11px] text-zinc-500">
-                  Top 25 Clean Laps • Weather Seed #{board.challenge.weatherSeed}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => void loadBoard()}
-                className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 font-mono text-xs font-bold text-sky-400 transition hover:border-zinc-600 hover:text-sky-300"
-              >
-                Refresh
-              </button>
-            </div>
-
-            {board.entries.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-20 text-center">
-                <div className="rounded-full border border-amber-400/30 bg-amber-400/10 px-4 py-1.5 font-mono text-xs font-bold text-amber-300">
-                  P1 IS WIDE OPEN
-                </div>
-                <p className="mt-3 max-w-sm text-sm text-zinc-400">
-                  No clean laps have been posted yet today. Hit{" "}
-                  <strong className="text-white">Start Daily Time Trial</strong> to claim the top
-                  spot and set today&apos;s Ghost!
-                </p>
-              </div>
-            ) : (
-              <div className="mt-4 max-h-[28rem] overflow-y-auto font-mono text-xs">
-                <div className="grid grid-cols-12 border-b border-white/10 px-3 py-2 text-[10px] font-bold uppercase text-zinc-500">
-                  <span className="col-span-2">Rank</span>
-                  <span className="col-span-5">Driver</span>
-                  <span className="col-span-2 text-center">Tyre</span>
-                  <span className="col-span-3 text-right">Best Lap</span>
-                </div>
-                {board.entries.map((row) => {
-                  const medalStyle =
-                    row.rank === 1
-                      ? "bg-amber-400/12 text-amber-300 font-bold"
-                      : row.rank === 2
-                        ? "bg-zinc-400/10 text-zinc-100 font-semibold"
-                        : row.rank === 3
-                          ? "bg-orange-500/10 text-orange-300 font-semibold"
-                          : "text-zinc-300";
-
-                  return (
-                    <div
-                      key={row.playerId}
-                      className={`grid grid-cols-12 items-center border-b border-white/5 px-3 py-2.5 ${medalStyle}`}
-                    >
-                      <span className="col-span-2">
-                        {row.rank === 1 ? "🏆 #1" : `#${row.rank}`}
-                      </span>
-                      <span className="col-span-5 truncate">{row.displayName}</span>
-                      <span className="col-span-2 text-center text-[10px] text-zinc-400">
-                        {row.compound}
-                      </span>
-                      <span className="col-span-3 text-right font-bold">
-                        {formatLapTime(row.lapTimeMs)}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        </div>
+              {preset.toLowerCase()}
+            </button>
+          ))}
+        </footer>
       </main>
+
+      {/* RIGHT RED TRACK STAGE */}
+      <section
+        aria-label="Daily Track"
+        className="flex min-h-[34rem] flex-col gap-4 bg-red-600 p-5 text-white sm:p-10 lg:sticky lg:top-0 lg:h-screen"
+      >
+        <div>
+          <p className="text-xs font-black uppercase tracking-widest text-yellow-300">
+            Today’s fixed circuit • 3 laps
+          </p>
+          <h2
+            className={`${displayFont.className} text-5xl font-black uppercase italic leading-none sm:text-7xl`}
+          >
+            {track.data.name}
+          </h2>
+          <p className="mt-2 text-lg font-bold">
+            {board.leaderName
+              ? `Leading ghost: ${board.leaderName} (${formatLapTime(board.entries[0]?.lapTimeMs ?? null)})`
+              : "Unclaimed — set today’s ghost!"}
+          </p>
+        </div>
+
+        <CircuitOutline
+          trackId={board.challenge.trackId}
+          accent="#ffffff"
+          dotColor="#fde047"
+          animated
+          className="min-h-56 w-full flex-1"
+        />
+
+        <p className="max-w-xl text-sm font-medium text-white/95 sm:text-base">
+          {track.data.description}
+        </p>
+      </section>
     </div>
   );
 }

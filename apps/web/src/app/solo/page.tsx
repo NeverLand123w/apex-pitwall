@@ -15,17 +15,24 @@ import { GrandPrixRace } from "@/components/GrandPrixRace";
 
 const displayFont = Saira_Semi_Condensed({
   subsets: ["latin"],
-  weight: ["500", "600", "700"],
+  weight: ["600", "700", "900"],
 });
 
-const VALID_TRACKS = new Set<TrackId>(["apex-gp", "veloce-ring", "azure-harbor"]);
+const VALID_TRACKS = new Set<TrackId>([
+  "apex-gp",
+  "veloce-ring",
+  "azure-harbor",
+  "jade-snail",
+  "dune-bay",
+  "solaris-gp",
+  "lotus-crown",
+  "monarch-gp",
+]);
 const VALID_DIFFS = new Set<AiDifficulty>(["CLUB", "PRO", "ACE"]);
 
-const DIFF_LABELS: Record<AiDifficulty, { name: string; sub: string }> = {
-  CLUB: { name: "CLUB", sub: "Beginner" },
-  PRO: { name: "PRO", sub: "Balanced" },
-  ACE: { name: "ACE", sub: "Fast AI" },
-};
+const focusRing =
+  "focus-visible:outline focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-sky-500";
+const startButton = `block w-full -skew-x-6 bg-yellow-300 px-6 py-5 text-center text-3xl font-black uppercase italic text-black shadow-[6px_6px_0_#000] transition hover:bg-yellow-200 active:translate-x-1 active:translate-y-1 active:shadow-none ${focusRing}`;
 
 function SoloGrandPrixContent() {
   const router = useRouter();
@@ -57,10 +64,16 @@ function SoloGrandPrixContent() {
     setGraphicsPreset(getSavedGraphicsPreset());
   }, []);
 
-  const selectedTrackObj = useMemo(
-    () => TRACK_LIST.find((t) => t.id === trackId) ?? TRACK_LIST[0],
-    [trackId]
+  const activeIdx = Math.max(
+    0,
+    TRACK_LIST.findIndex((t) => t.id === trackId)
   );
+  const selectedTrackObj = useMemo(() => TRACK_LIST[activeIdx] ?? TRACK_LIST[0], [activeIdx]);
+
+  const cycleTrack = (delta: number) => {
+    const nextIdx = (activeIdx + delta + TRACK_LIST.length) % TRACK_LIST.length;
+    setTrackId(TRACK_LIST[nextIdx].id);
+  };
 
   const launchRace = () => {
     const qs = new URLSearchParams({
@@ -102,275 +115,235 @@ function SoloGrandPrixContent() {
   }
 
   return (
-    <div
-      className="min-h-screen bg-[#08090d] text-zinc-100"
-      style={{
-        backgroundImage:
-          "radial-gradient(ellipse at 25% 0%, rgba(220, 38, 38, 0.14), transparent 50%), linear-gradient(rgba(255,255,255,0.02) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px)",
-        backgroundSize: "100% 100%, 56px 56px, 56px 56px",
-      }}
-    >
-      {/* Top Bar */}
-      <header className="border-b border-white/10 bg-[#0b0d13]/85 backdrop-blur-md">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <div className="flex items-center gap-3">
-            <div className="h-7 w-1.5 -skew-x-12 bg-red-600" />
-            <div>
-              <p className="font-mono text-[10px] font-bold uppercase tracking-[0.22em] text-red-400">
-                Single-Player Custom Setup
-              </p>
-              <h1 className={`${displayFont.className} text-2xl font-bold text-white`}>
-                BUILD YOUR GRAND PRIX
-              </h1>
-            </div>
+    <div className="min-h-screen bg-white text-black lg:grid lg:grid-cols-[minmax(22rem,2fr)_3fr]">
+      <main className="flex flex-col gap-6 px-5 py-6 sm:px-10">
+        <header className="flex items-center justify-between gap-2">
+          <div>
+            <p className="text-xs font-black uppercase tracking-widest text-red-600">
+              Custom Race Setup
+            </p>
+            <h1 className={`${displayFont.className} text-4xl font-black uppercase italic leading-none`}>
+              Build Your Race
+            </h1>
           </div>
+          <Link
+            href="/"
+            className={`border-2 border-black bg-white px-4 py-2 text-xs font-black uppercase hover:bg-black hover:text-white ${focusRing}`}
+          >
+            ← Home
+          </Link>
+        </header>
 
-          <div className="flex items-center gap-3">
-            <div className="hidden items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 p-1 font-mono text-[11px] sm:flex">
-              {(["LOW", "MEDIUM", "HIGH"] as GraphicsPreset[]).map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => {
-                    setGraphicsPreset(preset);
-                    saveGraphicsPreset(preset);
-                  }}
-                  className={`rounded px-2 py-1 font-bold ${
-                    graphicsPreset === preset
-                      ? "bg-zinc-200 text-zinc-950"
-                      : "text-zinc-400 hover:text-white"
+        <label className="block text-sm font-bold">
+          Your driver name
+          <input
+            value={displayName}
+            onChange={(e) => {
+              setDisplayName(e.target.value);
+              setStoredDisplayName(e.target.value.trim() || "Racer");
+            }}
+            maxLength={18}
+            className={`mt-1 w-full border-2 border-black bg-white px-4 py-2.5 text-lg font-bold text-black ${focusRing}`}
+          />
+        </label>
+
+        {/* Laps */}
+        <div>
+          <p className="mb-1.5 text-sm font-bold">Race length (laps)</p>
+          <div className="grid grid-cols-4 gap-2">
+            {RACE_DEFAULTS.SPRINT_LAP_OPTIONS.map((laps) => (
+              <button
+                key={laps}
+                type="button"
+                aria-pressed={totalLaps === laps}
+                onClick={() => setTotalLaps(laps)}
+                className={`border-2 border-black py-2.5 text-lg font-black uppercase ${focusRing} ${totalLaps === laps ? "bg-black text-yellow-300" : "bg-white hover:bg-neutral-100"
                   }`}
-                >
-                  {preset}
-                </button>
-              ))}
-            </div>
-            <Link
-              href="/"
-              className="rounded-lg border border-zinc-800 bg-zinc-900 px-3.5 py-2 font-mono text-xs font-bold text-zinc-300 transition hover:border-zinc-600 hover:text-white"
-            >
-              ← HOME
-            </Link>
+              >
+                {laps}
+              </button>
+            ))}
           </div>
         </div>
-      </header>
 
-      <main className="mx-auto max-w-5xl px-6 py-7">
-        {/* Step 1: Visual Circuit Picker */}
-        <section>
-          <div className="flex items-baseline justify-between">
-            <h2 className="font-mono text-xs font-bold uppercase tracking-widest text-zinc-400">
-              Step 1 — Choose Circuit
-            </h2>
-            <span className="font-mono text-[11px] text-zinc-500">
-              3 Original Circuits • Dynamic Weather
-            </span>
-          </div>
-
-          <div className="mt-3 grid gap-4 md:grid-cols-3">
-            {TRACK_LIST.map((t) => {
-              const selected = t.id === trackId;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setTrackId(t.id)}
-                  className={`group flex flex-col justify-between rounded-2xl border-2 p-4 text-left transition ${
-                    selected
-                      ? "border-red-500 bg-red-600/12 shadow-lg shadow-red-600/10"
-                      : "border-zinc-800 bg-[#11141c]/90 hover:border-zinc-600"
+        {/* Grid Size */}
+        <div>
+          <p className="mb-1.5 text-sm font-bold">Cars on grid</p>
+          <div className="grid grid-cols-4 gap-2">
+            {[1, 6, 10, 12].map((sz) => (
+              <button
+                key={sz}
+                type="button"
+                aria-pressed={gridSize === sz}
+                onClick={() => setGridSize(sz)}
+                className={`border-2 border-black py-2.5 text-sm font-black uppercase ${focusRing} ${gridSize === sz ? "bg-black text-yellow-300" : "bg-white hover:bg-neutral-100"
                   }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between font-mono text-[10px] font-bold uppercase">
-                      <span className="text-zinc-400">{t.shortLabel}</span>
-                      <span
-                        className={
-                          t.difficulty === "Extreme"
-                            ? "text-red-400"
-                            : t.difficulty === "Hard"
-                              ? "text-amber-400"
-                              : "text-emerald-400"
-                        }
-                      >
-                        {t.difficulty}
-                      </span>
-                    </div>
-                    <div className={`${displayFont.className} mt-0.5 text-xl font-bold text-white`}>
-                      {t.name}
-                    </div>
-                  </div>
-
-                  <div className="my-2.5 rounded-xl bg-zinc-950/80 px-3 py-2">
-                    <CircuitOutline
-                      trackId={t.id}
-                      accent={selected ? "#ef4444" : "#71717a"}
-                      animated={selected}
-                      className="h-24 w-full"
-                    />
-                  </div>
-
-                  <p className="text-[11px] leading-relaxed text-zinc-400">{t.description}</p>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Step 2: Simple Race Rules */}
-        <section className="mt-6 rounded-2xl border border-white/10 bg-[#11141c]/90 p-5">
-          <h2 className="font-mono text-xs font-bold uppercase tracking-widest text-zinc-400">
-            Step 2 — Race Rules &amp; Driver
-          </h2>
-
-          <div className="mt-4 grid gap-5 sm:grid-cols-2 lg:grid-cols-5">
-            <div>
-              <label
-                htmlFor="solo-name"
-                className="block font-mono text-[11px] font-bold uppercase text-zinc-400"
               >
-                Driver Name
-              </label>
-              <input
-                id="solo-name"
-                value={displayName}
-                onChange={(e) => {
-                  setDisplayName(e.target.value);
-                  setStoredDisplayName(e.target.value.trim() || "Racer");
-                }}
-                maxLength={18}
-                className="mt-2 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-xs font-bold text-white outline-none focus:border-red-500"
-              />
-            </div>
-
-            <div>
-              <div className="font-mono text-[11px] font-bold uppercase text-zinc-400">
-                Race Length
-              </div>
-              <div className="mt-2 grid grid-cols-4 gap-1.5 font-mono">
-                {RACE_DEFAULTS.SPRINT_LAP_OPTIONS.map((laps) => (
-                  <button
-                    key={laps}
-                    type="button"
-                    onClick={() => setTotalLaps(laps)}
-                    className={`rounded-lg py-2 text-xs font-bold transition ${
-                      totalLaps === laps
-                        ? "bg-red-600 text-white"
-                        : "bg-zinc-950 text-zinc-400 hover:bg-zinc-800 hover:text-white"
-                    }`}
-                  >
-                    {laps}L
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <div className="font-mono text-[11px] font-bold uppercase text-zinc-400">
-                Grid Size
-              </div>
-              <div className="mt-2 grid grid-cols-4 gap-1.5 font-mono">
-                {[1, 6, 10, 12].map((sz) => (
-                  <button
-                    key={sz}
-                    type="button"
-                    onClick={() => setGridSize(sz)}
-                    className={`rounded-lg py-2 text-xs font-bold transition ${
-                      gridSize === sz
-                        ? "bg-emerald-500 text-zinc-950"
-                        : "bg-zinc-950 text-zinc-400 hover:bg-zinc-800 hover:text-white"
-                    }`}
-                  >
-                    {sz === 1 ? "Solo" : sz}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <div className="font-mono text-[11px] font-bold uppercase text-zinc-400">
-                Mandatory Pits
-              </div>
-              <div className="mt-2 grid grid-cols-3 gap-1.5 font-mono">
-                {[0, 1, 2].map((stops) => (
-                  <button
-                    key={stops}
-                    type="button"
-                    onClick={() => setMandatoryPitStops(stops)}
-                    className={`rounded-lg py-2 text-xs font-bold transition ${
-                      mandatoryPitStops === stops
-                        ? "bg-amber-400 text-zinc-950"
-                        : "bg-zinc-950 text-zinc-400 hover:bg-zinc-800 hover:text-white"
-                    }`}
-                  >
-                    {stops === 0 ? "OFF" : `${stops}x`}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <div className="font-mono text-[11px] font-bold uppercase text-zinc-400">
-                AI Difficulty
-              </div>
-              <div className="mt-2 grid grid-cols-3 gap-1.5 font-mono">
-                {(["CLUB", "PRO", "ACE"] as AiDifficulty[]).map((diff) => (
-                  <button
-                    key={diff}
-                    type="button"
-                    disabled={gridSize === 1}
-                    onClick={() => setAiDifficulty(diff)}
-                    className={`rounded-lg py-1.5 text-center transition disabled:opacity-40 ${
-                      aiDifficulty === diff
-                        ? "bg-sky-500 text-zinc-950"
-                        : "bg-zinc-950 text-zinc-400 hover:bg-zinc-800 hover:text-white"
-                    }`}
-                  >
-                    <div className="text-[11px] font-black">{DIFF_LABELS[diff].name}</div>
-                    <div className="text-[9px] opacity-80">{DIFF_LABELS[diff].sub}</div>
-                  </button>
-                ))}
-              </div>
-            </div>
+                {sz === 1 ? "Solo" : `${sz} cars`}
+              </button>
+            ))}
           </div>
-        </section>
+        </div>
 
-        {/* Step 3: Live Summary + Launch CTA */}
-        <section className="mt-6 flex flex-col items-center justify-between gap-4 rounded-2xl border border-red-500/30 bg-gradient-to-r from-[#191217] to-[#11141c] p-5 sm:flex-row">
-          <div>
-            <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-red-400">
-              Ready on the Grid
-            </div>
-            <div className={`${displayFont.className} text-2xl font-bold text-white`}>
-              {selectedTrackObj.name} • {totalLaps} Laps
-            </div>
-            <div className="mt-0.5 font-mono text-xs text-zinc-400">
-              {gridSize === 1
-                ? "Solo Practice Session (No AI)"
-                : `${gridSize} Cars (${aiDifficulty} AI)`}{" "}
-              •{" "}
-              {mandatoryPitStops === 0
-                ? "No Mandatory Pit Stops"
-                : `${mandatoryPitStops} Mandatory Pit Stop${mandatoryPitStops > 1 ? "s" : ""}`}
-            </div>
+        {/* Mandatory Pits */}
+        <div>
+          <p className="mb-1.5 text-sm font-bold">Mandatory pit stops</p>
+          <div className="grid grid-cols-3 gap-2">
+            {[0, 1, 2].map((stops) => (
+              <button
+                key={stops}
+                type="button"
+                aria-pressed={mandatoryPitStops === stops}
+                onClick={() => setMandatoryPitStops(stops)}
+                className={`border-2 border-black py-2.5 text-sm font-black uppercase ${focusRing} ${mandatoryPitStops === stops
+                    ? "bg-black text-yellow-300"
+                    : "bg-white hover:bg-neutral-100"
+                  }`}
+              >
+                {stops === 0 ? "Off" : `${stops} stop${stops > 1 ? "s" : ""}`}
+              </button>
+            ))}
           </div>
+        </div>
 
-          <button
-            type="button"
-            onClick={launchRace}
-            className="w-full rounded-xl bg-red-600 px-8 py-4 font-mono text-sm font-black uppercase tracking-widest text-white shadow-lg shadow-red-600/30 transition hover:bg-red-500 sm:w-auto"
-          >
-            START RACE →
-          </button>
-        </section>
+        {/* AI Difficulty */}
+        <div>
+          <p className="mb-1.5 text-sm font-bold">AI speed</p>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { id: "CLUB", sub: "Easy" },
+                { id: "PRO", sub: "Balanced" },
+                { id: "ACE", sub: "Fast" },
+              ] as { id: AiDifficulty; sub: string }[]
+            ).map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                disabled={gridSize === 1}
+                aria-pressed={aiDifficulty === d.id}
+                onClick={() => setAiDifficulty(d.id)}
+                className={`border-2 border-black py-2 text-center disabled:opacity-40 ${focusRing} ${aiDifficulty === d.id
+                    ? "bg-black text-yellow-300"
+                    : "bg-white hover:bg-neutral-100"
+                  }`}
+              >
+                <span className="block text-sm font-black uppercase">{d.id}</span>
+                <span className="block text-[11px] opacity-80">{d.sub}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <button type="button" onClick={launchRace} className={`${startButton} ${displayFont.className}`}>
+          Start {totalLaps}-lap race
+        </button>
+
+        <footer className="mt-auto flex items-center gap-1 pt-2 text-sm text-neutral-600">
+          <span className="mr-2 font-bold text-black">Graphics</span>
+          {(["LOW", "MEDIUM", "HIGH"] as GraphicsPreset[]).map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              aria-pressed={graphicsPreset === preset}
+              onClick={() => {
+                setGraphicsPreset(preset);
+                saveGraphicsPreset(preset);
+              }}
+              className={`border-2 border-black px-3 py-1 text-xs font-black uppercase ${focusRing} ${graphicsPreset === preset ? "bg-black text-white" : "bg-white text-black hover:bg-neutral-100"
+                }`}
+            >
+              {preset.toLowerCase()}
+            </button>
+          ))}
+        </footer>
       </main>
+
+      {/* Right Red Track Stage */}
+      <section
+        aria-label="Track"
+        className="flex min-h-[34rem] flex-col gap-4 bg-red-600 p-5 text-white sm:p-10 lg:sticky lg:top-0 lg:h-screen"
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="text-xs font-black uppercase tracking-widest text-yellow-300">
+              Track {activeIdx + 1} of {TRACK_LIST.length}
+            </p>
+            <h2
+              className={`${displayFont.className} text-5xl font-black uppercase italic leading-none sm:text-6xl`}
+            >
+              {selectedTrackObj.name}
+            </h2>
+            <p className="mt-1.5 text-base font-bold text-white/90">
+              {selectedTrackObj.difficulty} • {gridSize === 1 ? "Solo practice" : `${gridSize} cars`} •{" "}
+              {totalLaps} laps
+            </p>
+          </div>
+
+          <div className="flex shrink-0 gap-2 pt-2">
+            <button
+              type="button"
+              aria-label="Previous track"
+              onClick={() => cycleTrack(-1)}
+              className={`flex h-12 w-12 items-center justify-center border-2 border-black bg-white text-2xl font-black text-black shadow-[4px_4px_0_#000] transition hover:bg-yellow-300 ${focusRing}`}
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              aria-label="Next track"
+              onClick={() => cycleTrack(1)}
+              className={`flex h-12 w-12 items-center justify-center border-2 border-black bg-white text-2xl font-black text-black shadow-[4px_4px_0_#000] transition hover:bg-yellow-300 ${focusRing}`}
+            >
+              ›
+            </button>
+          </div>
+        </div>
+
+        <CircuitOutline
+          trackId={trackId}
+          accent="#ffffff"
+          dotColor="#fde047"
+          animated
+          className="min-h-48 w-full flex-1"
+        />
+
+        <p className="max-w-xl text-sm font-medium text-white/95 sm:text-base">
+          {selectedTrackObj.description}
+        </p>
+
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {TRACK_LIST.map((t, i) => {
+            const active = trackId === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setTrackId(t.id)}
+                className={`border-2 px-3 py-2 text-left transition ${focusRing} ${active
+                    ? "border-black bg-yellow-300 text-black shadow-[4px_4px_0_#000]"
+                    : "border-white/70 bg-red-700/40 text-white hover:border-white hover:bg-black/25"
+                  }`}
+              >
+                <span className="block text-[10px] font-black uppercase opacity-75">
+                  0{i + 1} • {t.difficulty}
+                </span>
+                <span className={`${displayFont.className} block truncate text-lg font-black uppercase italic leading-tight`}>
+                  {t.shortLabel}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
     </div>
   );
 }
 
 export default function SoloGrandPrixPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#08090d]" />}>
+    <Suspense fallback={<div className="min-h-screen bg-white" />}>
       <SoloGrandPrixContent />
     </Suspense>
   );

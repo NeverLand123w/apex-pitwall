@@ -30,7 +30,18 @@ export const updateSettingsSchema = z.object({
   code: z.string().trim().length(4),
   playerId: z.string().trim().min(4).max(64),
   settings: z.object({
-    trackId: z.enum(["apex-gp", "veloce-ring", "azure-harbor"]).optional(),
+    trackId: z
+      .enum([
+        "apex-gp",
+        "veloce-ring",
+        "azure-harbor",
+        "jade-snail",
+        "dune-bay",
+        "solaris-gp",
+        "lotus-crown",
+        "monarch-gp",
+      ])
+      .optional(),
     totalLaps: z.number().int().min(1).max(20).optional(),
     mandatoryPitStops: z.number().int().min(0).max(3).optional(),
     aiCount: z.number().int().min(0).max(10).optional(),

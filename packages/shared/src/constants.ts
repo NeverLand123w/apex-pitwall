@@ -27,6 +27,11 @@ export const RACE_DEFAULTS = {
     "apex-gp": 32_000,
     "veloce-ring": 34_000,
     "azure-harbor": 36_000,
+    "jade-snail": 36_000,
+    "dune-bay": 35_000,
+    "solaris-gp": 34_000,
+    "lotus-crown": 36_000,
+    "monarch-gp": 37_000,
   } satisfies Record<CircuitId, number>,
 } as const;
 
@@ -80,15 +85,15 @@ export const TYRE_COMPOUNDS: Record<
     wetGripMult: number;
   }
 > = {
-  SOFT:   { peakGrip: 1.13, wearRate: 2.15, optimalTempMin: 85, optimalTempMax: 105, wetGripMult: 0.52 },
+  SOFT: { peakGrip: 1.13, wearRate: 2.15, optimalTempMin: 85, optimalTempMax: 105, wetGripMult: 0.52 },
   MEDIUM: { peakGrip: 1.01, wearRate: 1.35, optimalTempMin: 80, optimalTempMax: 100, wetGripMult: 0.58 },
-  HARD:   { peakGrip: 0.92, wearRate: 0.85, optimalTempMin: 75, optimalTempMax: 95,  wetGripMult: 0.6 },
-  WET:    { peakGrip: 0.88, wearRate: 1.25, optimalTempMin: 55, optimalTempMax: 80,  wetGripMult: 1.0 },
+  HARD: { peakGrip: 0.92, wearRate: 0.85, optimalTempMin: 75, optimalTempMax: 95, wetGripMult: 0.6 },
+  WET: { peakGrip: 0.88, wearRate: 1.25, optimalTempMin: 55, optimalTempMax: 80, wetGripMult: 1.0 },
 };
 
 export const SURFACE_GRIP: Record<SurfaceType, { gripMult: number; dragMult: number }> = {
-  TRACK:    { gripMult: 1.0,  dragMult: 1.0 },
-  KERB:     { gripMult: 0.88, dragMult: 1.15 },
-  GRASS:    { gripMult: 0.45, dragMult: 2.6 },
+  TRACK: { gripMult: 1.0, dragMult: 1.0 },
+  KERB: { gripMult: 0.88, dragMult: 1.15 },
+  GRASS: { gripMult: 0.45, dragMult: 2.6 },
   PIT_LANE: { gripMult: 0.95, dragMult: 1.0 },
 };

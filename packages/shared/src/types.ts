@@ -88,8 +88,15 @@ export interface TrackData {
 // Head-to-Head Multiplayer Racing Contracts (Up to 8 Friends)
 // ============================================================
 
-export type CircuitId = "apex-gp" | "veloce-ring" | "azure-harbor";
-export type AiDifficultyTier = "CLUB" | "PRO" | "ACE";
+export type CircuitId =
+  | "apex-gp"
+  | "veloce-ring"
+  | "azure-harbor"
+  | "jade-snail"
+  | "dune-bay"
+  | "solaris-gp"
+  | "lotus-crown"
+  | "monarch-gp"; export type AiDifficultyTier = "CLUB" | "PRO" | "ACE";
 
 export interface RaceLobbySettings {
   trackId: CircuitId;
