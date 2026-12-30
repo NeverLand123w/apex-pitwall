@@ -111,7 +111,6 @@ export class CarPhysics {
     this.angle = spawn.angle;
     this.prevAngle = spawn.angle;
 
-    // Sprint-tuned tank: 3-5 lap races can run full tank or undercut; longer races need pit fuel
     this.maxFuel = Math.max(16, Math.min(totalLaps + 0.6, 6.2) * 3.4);
     this.fuel = totalLaps <= 5 ? this.maxFuel : this.maxFuel * 0.85;
     this.fuelAtLapStart = this.fuel;
@@ -366,7 +365,6 @@ export class CarPhysics {
       this.ers = Math.min(100, this.ers + CAR_TUNING.ERS_RECHARGE_PASSIVE_PER_SEC * dt);
     }
 
-    // Raw steering input: supports both analog Gamepad stick and binary keyboard keys
     const rawSteer =
       input.analogSteer !== undefined
         ? clamp(input.analogSteer, -1, 1)
@@ -375,11 +373,10 @@ export class CarPhysics {
     const absSpeed = Math.abs(vForward);
     const speedNorm = clamp(absSpeed / CAR_TUNING.MAX_SPEED, 0, 1);
 
-    // Speed-sensitive steering smoothing: prevents twitchy binary Turn-1 spinouts on keyboard
     const isAnalog = input.analogSteer !== undefined && Math.abs(rawSteer) < 0.99;
     const assistScale =
       this.assists.steeringAssist && !isAnalog
-        ? 1.0 - speedNorm * 0.34 // Gentler max lock at 300+ km/h, full lock in hairpins
+        ? 1.0 - speedNorm * 0.34
         : 1.0 - speedNorm * 0.12;
     const targetSteerAngle = rawSteer * 0.55 * assistScale;
 
@@ -390,7 +387,6 @@ export class CarPhysics {
     this.steerAngle += (targetSteerAngle - this.steerAngle) * steerSmooth;
     const steerNorm = this.steerAngle / 0.55;
 
-    // Optional Traction Control: modulates rear wheelspin under high steer/slip/wet exit
     let tcPowerCut = 1.0;
     if (this.throttleSmooth > 0.25 && vForward > 0) {
       const exitInstability =
@@ -405,7 +401,6 @@ export class CarPhysics {
           tcPowerCut = clamp(1 - (exitInstability - 0.52) * 0.42, 0.7, 1.0);
         }
       } else if (exitInstability > 0.65 && absSpeed > 90 && absSpeed < 340) {
-        // Without TC, aggressive full throttle on kerbs/wet kicks the rear tail slightly
         const oversteerKick = Math.sign(steerNorm || 1) * (exitInstability - 0.65) * 0.9;
         this.spinVel = clamp(this.spinVel + oversteerKick * dt * 2.2, -3.5, 3.5);
       }
@@ -483,7 +478,6 @@ export class CarPhysics {
         ? ((this.frontWingDamage - 25) / 75) * 0.24 * this.suspensionPullDir
         : 0;
 
-    // Gentle stability counter-steer when Steering Assist is active
     const stabilityAssistYaw =
       this.assists.steeringAssist && this.lossOfControlTimer <= 0
         ? -clamp(this.slipAngle * 1.2, -0.35, 0.35)
@@ -515,13 +509,13 @@ export class CarPhysics {
     const lateralGripStrength = Math.max(
       2.2,
       48.0 *
-        aeroDownforce *
-        totalGrip *
-        wornSlideMult *
-        grassSlideMult *
-        wetLateralCut *
-        stunGripCut *
-        tcLateralBoost
+      aeroDownforce *
+      totalGrip *
+      wornSlideMult *
+      grassSlideMult *
+      wetLateralCut *
+      stunGripCut *
+      tcLateralBoost
     );
     vLateral *= Math.exp(-lateralGripStrength * dt);
 
@@ -544,7 +538,8 @@ export class CarPhysics {
     this.x += this.vx * dt;
     this.y += this.vy * dt;
 
-    this.resolvePitWallAndGarageCollision();
+    // 100% Airtight Barrier Collision (Pit Wall + Outer Pit Corridor + Full Circuit Perimeter)
+    this.resolvePitWallAndOuterCorridorCollision();
     this.resolveTrackBarrierCollision();
 
     this.speed = this.vx * newFx + this.vy * newFy;
@@ -562,11 +557,41 @@ export class CarPhysics {
     }
   }
 
-  private resolvePitWallAndGarageCollision(): void {
-    const pw = this.track.data.pitWall;
-    const halfLen = pw.length * 0.5 + 8;
-    const wallHalfThick = 15;
+  private applyWallBounce(outX: number, outY: number): void {
+    const vOut = this.vx * outX + this.vy * outY;
+    const totalSpeed = Math.hypot(this.vx, this.vy);
+    const effectiveImpact = Math.max(vOut, totalSpeed * 0.35);
 
+    if (vOut > 0) {
+      const retention = effectiveImpact > 150 ? 0.32 : effectiveImpact > 80 ? 0.54 : 0.72;
+      this.vx -= outX * vOut * 1.32;
+      this.vy -= outY * vOut * 1.32;
+      this.vx *= retention;
+      this.vy *= retention;
+
+      if (effectiveImpact > 28) {
+        const rightX = -Math.sin(this.angle);
+        const rightY = Math.cos(this.angle);
+        const sideSign = outX * rightX + outY * rightY >= 0 ? 1 : -1;
+        const dmg = this.applyImpactDamage(effectiveImpact, sideSign);
+        this.applyCollisionImpulse(
+          -outX * Math.min(140, effectiveImpact * 0.45),
+          -outY * Math.min(140, effectiveImpact * 0.45),
+          -sideSign * Math.min(4.8, effectiveImpact * 0.022),
+          Math.min(0.55, effectiveImpact / 260)
+        );
+        this.lastImpact = { impactSpeed: effectiveImpact, damageAdded: dmg };
+      }
+    }
+  }
+
+  /** Solid pit-wall divider + solid outer pit-lane guardrail along the entire pit entry/exit */
+  private resolvePitWallAndOuterCorridorCollision(): void {
+    const pw = this.track.data.pitWall;
+    const halfLen = pw.length * 0.5 + 6;
+    const wallHalfThick = 15.5;
+
+    // 1. Concrete Pit Wall dividing main straight & pit lane
     const withinX =
       (this.x >= pw.x - halfLen && this.x <= pw.x + halfLen) ||
       (this.prevX >= pw.x - halfLen && this.prevX <= pw.x + halfLen);
@@ -578,55 +603,50 @@ export class CarPhysics {
       const insideWall = Math.abs(currSide) < wallHalfThick;
 
       if (crossedWall || insideWall) {
-        const totalSpeed = Math.hypot(this.vx, this.vy);
-        const normalImpact = Math.abs(this.vy);
-        const effectiveImpact = Math.max(normalImpact, totalSpeed * 0.45);
         const sideSign = prevSide <= 0 ? -1 : 1;
-
         this.y = pw.y + sideSign * wallHalfThick;
-        const speedRetention = effectiveImpact > 140 ? 0.3 : 0.5;
-        this.vy = -Math.abs(this.vy) * -sideSign * 0.4;
-        this.vx *= speedRetention;
-
-        if (effectiveImpact > 24) {
-          const dmg = this.applyImpactDamage(effectiveImpact, sideSign);
-          this.applyCollisionImpulse(
-            0,
-            sideSign * Math.min(180, effectiveImpact * 0.6),
-            sideSign * Math.min(5.5, effectiveImpact * 0.025),
-            Math.min(0.65, effectiveImpact / 240)
-          );
-          this.lastImpact = { impactSpeed: effectiveImpact, damageAdded: dmg };
-        }
+        this.applyWallBounce(0, -sideSign);
       }
     }
 
-    const baseBox = this.track.pitBoxPoint;
-    const garageWallY = baseBox.y + 34;
-    if (
-      this.x >= baseBox.x - pw.length * 0.42 &&
-      this.x <= baseBox.x + pw.length * 0.42 &&
-      this.prevY <= garageWallY + 12 &&
-      this.y > garageWallY
-    ) {
-      const impact = Math.max(Math.abs(this.vy), 30);
-      this.y = garageWallY;
-      this.vy = -Math.abs(this.vy) * 0.35;
-      this.vx *= 0.65;
-      if (impact > 35) {
-        const dmg = this.applyImpactDamage(impact, 1);
-        this.lastImpact = { impactSpeed: impact, damageAdded: dmg };
+    // 2. Outer Pit-Lane Corridor Wall (prevents driving past pit entry/exit/garages into grass!)
+    const pitPts = this.track.pitSamples;
+    const pitFirst = pitPts[0];
+    const pitLast = pitPts[pitPts.length - 1];
+    const minPitX = Math.min(pitFirst.x, pitLast.x) - 60;
+    const maxPitX = Math.max(pitFirst.x, pitLast.x) + 60;
+
+    if (this.x >= minPitX && this.x <= maxPitX && this.y > pw.y - 160 && this.y < pw.y + 320) {
+      let bestDistSq = Infinity;
+      let bestIdx = 0;
+      for (let i = 0; i < pitPts.length; i++) {
+        const dx = this.x - pitPts[i].x;
+        const dy = this.y - pitPts[i].y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestIdx = i;
+        }
+      }
+
+      const pt = pitPts[bestIdx];
+      const maxOuterY = pt.y + 30; // Exact inner face of the outer pit-lane guardrail & garage wall
+      if (this.y > maxOuterY) {
+        this.y = maxOuterY;
+        this.applyWallBounce(0, 1);
       }
     }
   }
 
+  /** Solid continuous circuit perimeter barriers matching every visible wall 1-to-1 */
   private resolveTrackBarrierCollision(): void {
     const surf = detectSurface(this.x, this.y, this.track, this.personalPitBox);
-    if (surf.inPitLane) return;
-
     const pw = this.track.data.pitWall;
     const pitOpenZone =
-      Math.abs(this.y - pw.y) < 210 && Math.abs(this.x - pw.x) < pw.length * 0.92;
+      Math.abs(this.y - pw.y) < 220 && Math.abs(this.x - pw.x) < pw.length * 0.92;
+
+    // Inside pit lane, outer corridor & pit wall already clamp both sides cleanly
+    if (surf.inPitLane && pitOpenZone) return;
 
     const halfW = this.track.data.trackWidth * 0.5;
     const isStreet = this.track.data.id === "azure-harbor";
@@ -640,49 +660,26 @@ export class CarPhysics {
     const outX = dx / dist;
     const outY = dy / dist;
 
+    // Allow crossing into the pit lane ONLY on the pit-lane side inside pitOpenZone
     if (pitOpenZone && outY > 0.35) return;
 
+    // Match exact inner face of visible continuous barriers minus car hull margin (~11 units)
     let barrierRadius: number;
     if (isStreet) {
-      barrierRadius = halfW + 12;
+      barrierRadius = halfW + 7;
     } else {
       const isCorner = Math.abs(s.curvature) >= 0.02;
       const outsideSide = s.curvature > 0 ? -1 : 1;
       const carSide = surf.signedOffset >= 0 ? 1 : -1;
-      const hittingVisibleCornerWall = isCorner && carSide === outsideSide;
-      barrierRadius = hittingVisibleCornerWall ? halfW + 35 : halfW + 56;
+      const isOuterCorner = isCorner && carSide === outsideSide;
+      barrierRadius = isOuterCorner ? halfW + 28 : halfW + 38;
     }
 
     if (dist <= barrierRadius) return;
 
     this.x = s.x + outX * barrierRadius;
     this.y = s.y + outY * barrierRadius;
-
-    const vOut = this.vx * outX + this.vy * outY;
-    const totalSpeed = Math.hypot(this.vx, this.vy);
-    const effectiveImpact = Math.max(vOut, totalSpeed * 0.42);
-
-    if (vOut > 0) {
-      const retention = effectiveImpact > 150 ? 0.28 : effectiveImpact > 80 ? 0.46 : 0.65;
-      this.vx -= outX * vOut * 1.45;
-      this.vy -= outY * vOut * 1.45;
-      this.vx *= retention;
-      this.vy *= retention;
-
-      if (effectiveImpact > 24) {
-        const rightX = -Math.sin(this.angle);
-        const rightY = Math.cos(this.angle);
-        const sideSign = outX * rightX + outY * rightY >= 0 ? 1 : -1;
-        const dmg = this.applyImpactDamage(effectiveImpact, sideSign);
-        this.applyCollisionImpulse(
-          -outX * Math.min(180, effectiveImpact * 0.55),
-          -outY * Math.min(180, effectiveImpact * 0.55),
-          -sideSign * Math.min(6.0, effectiveImpact * 0.028),
-          Math.min(0.7, effectiveImpact / 220)
-        );
-        this.lastImpact = { impactSpeed: effectiveImpact, damageAdded: dmg };
-      }
-    }
+    this.applyWallBounce(outX, outY);
   }
 
   private updateGearAndRpm(absSpeed: number): void {
@@ -756,7 +753,6 @@ export class CarPhysics {
 
     for (let i = 0; i < 4; i++) {
       const load = cornerLoads[i];
-      // Tuned for 3-5 lap sprints so Softs reach grip cliff around lap 3-4
       const baseWearPerSec = 0.28 * compoundCfg.wearRate * surfaceAbrasion * wetOnDryPenalty;
       const wearDelta =
         speedRatio > 0.05
