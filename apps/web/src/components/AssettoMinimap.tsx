@@ -96,10 +96,7 @@ export function AssettoMinimap({
     return { label: "FLAT OUT ↑", tone: "text-zinc-400" };
   }, [track, nearestSampleIndex]);
 
-  // Keep mobile screen completely unobstructed
-  if (isCompact) return null;
-
-  if (mode === "HIDDEN") {
+  if (mode === "HIDDEN" && !isCompact) {
     return (
       <button
         onMouseDown={(e) => e.preventDefault()}
@@ -115,7 +112,13 @@ export function AssettoMinimap({
   const followViewBox = `${-zoomSpan} ${-zoomSpan * 1.15} ${zoomSpan * 2} ${zoomSpan * 1.75}`;
 
   return (
-    <div className="absolute bottom-4 left-4 z-20 w-60 overflow-hidden rounded-md bg-[#12161c]/90 font-mono shadow-2xl ring-1 ring-white/10">
+    <div
+      className={`absolute z-20 overflow-hidden rounded-md font-mono ring-1 ring-white/10 ${
+        isCompact ? "pointer-events-none w-32 bg-black/55" : "bottom-4 left-4 w-60 bg-[#12161c]/90 shadow-2xl"
+      }`}
+      style={isCompact ? { top: "calc(env(safe-area-inset-top, 0px) + 36px)", left: "max(12px, env(safe-area-inset-left))" } : undefined}
+    >
+      {!isCompact && (
       <div className="flex items-center justify-between border-b border-white/10 px-2.5 py-1.5 text-[10px]">
         <button
           onMouseDown={(e) => e.preventDefault()}
@@ -149,10 +152,10 @@ export function AssettoMinimap({
           </div>
         )}
       </div>
-
+      )}
       <div onClick={onCycleMode} className="cursor-pointer p-1.5">
-        {mode === "FOLLOW" ? (
-          <svg viewBox={followViewBox} className="h-44 w-full">
+        {mode === "FOLLOW" || isCompact ? (
+          <svg viewBox={followViewBox} className={isCompact ? "h-28 w-full" : "h-44 w-full"}>
             <g transform={`rotate(${rotateDeg}) translate(${-carX}, ${-carY})`}>
               <polyline
                 points={pitPoints}

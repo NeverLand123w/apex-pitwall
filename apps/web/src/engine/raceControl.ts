@@ -17,7 +17,7 @@ export interface CompletedLapSummary {
 }
 
 export interface RaceControlState {
-  startPhase: "LIGHTS" | "GO";
+  startPhase: "WAITING" | "LIGHTS" | "GO";
   redLightsLit: number;
   lightsOutFlash: boolean;
   hasCrossedStartLine: boolean;
@@ -67,7 +67,8 @@ export class RaceControlController {
   private readonly checkpoints: Checkpoint[];
   private readonly expandedGates: { a: Vec2; b: Vec2 }[];
   private readonly sectorCheckpoints: [number, number, number];
-  private readonly syncedLightsOutAt: number | null;
+  private syncedLightsOutAt: number | null;
+  private waitForRemoteSync: boolean;
 
   private startElapsedSec = 0;
   private lightsOutDelaySec = 4.3;
@@ -82,11 +83,13 @@ export class RaceControlController {
     totalLaps: number,
     mandatoryPitStops: number,
     startingCompound: TyreCompound = "SOFT",
-    syncedLightsOutAt: number | null = null
+    syncedLightsOutAt: number | null = null,
+    waitForRemoteSync = false
   ) {
     this.checkpoints = checkpoints;
     this.sectorCheckpoints = sectorCheckpoints;
     this.syncedLightsOutAt = syncedLightsOutAt;
+    this.waitForRemoteSync = waitForRemoteSync;
     this.expandedGates = checkpoints.map((cp) => expandGate(cp, 1.45));
     this.state = this.makeInitialState(totalLaps, mandatoryPitStops, startingCompound);
   }
@@ -100,8 +103,9 @@ export class RaceControlController {
     this.lightsOutDelaySec = 4.1 + Math.random() * 0.85;
     this.sectorStartMs = 0;
     this.bestSectorsMs = [null, null, null];
+    const waiting = this.waitForRemoteSync && this.syncedLightsOutAt === null;
     return {
-      startPhase: "LIGHTS",
+      startPhase: waiting ? "WAITING" : "LIGHTS",
       redLightsLit: 0,
       lightsOutFlash: false,
       hasCrossedStartLine: false,
@@ -129,7 +133,19 @@ export class RaceControlController {
     };
   }
 
+  /** Called once all multiplayer friends finish loading & server emits lightsOutAt */
+  setSyncedLightsOutAt(localLightsOutAt: number | null): void {
+    if (localLightsOutAt === null) return;
+    this.syncedLightsOutAt = localLightsOutAt;
+    this.waitForRemoteSync = false;
+    if (this.state.startPhase === "WAITING") {
+      this.state.startPhase = "LIGHTS";
+      this.state.redLightsLit = 0;
+    }
+  }
+
   restoreFromSnapshot(snap: CarNetSnapshot): void {
+    this.waitForRemoteSync = false;
     this.state.startPhase = "GO";
     this.state.redLightsLit = 0;
     this.state.lightsOutFlash = false;
@@ -205,6 +221,10 @@ export class RaceControlController {
   ): CompletedLapSummary | null {
     if (this.state.finished) return null;
 
+    if (this.state.startPhase === "WAITING") {
+      return null;
+    }
+
     if (this.state.startPhase === "LIGHTS") {
       if (this.syncedLightsOutAt !== null) {
         const remainSec = (this.syncedLightsOutAt - Date.now()) / 1000;
@@ -254,7 +274,6 @@ export class RaceControlController {
     if (expectedIdx === 0 && !this.state.hasCrossedStartLine) {
       this.state.hasCrossedStartLine = true;
       this.state.nextCheckpoint = 1;
-      // Reset Lap 1 timer cleanly on crossing the line so S1 + S2 + S3 === lapTimeMs exactly!
       this.state.currentLapMs = 0;
       this.sectorStartMs = 0;
       return null;

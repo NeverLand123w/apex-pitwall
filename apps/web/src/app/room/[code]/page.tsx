@@ -19,6 +19,7 @@ import {
 } from "@apex/shared";
 import { TRACK_LIST } from "@/engine/tracks/circuits";
 import { getSavedGraphicsPreset, saveGraphicsPreset } from "@/engine/graphicsConfig";
+import { preloadRaceAssets } from "@/engine/assetCache";
 import {
   getReconnectToken,
   getSocket,
@@ -108,10 +109,14 @@ export default function MultiplayerRoomPage({
   const [remoteRacers, setRemoteRacers] = useState<RemoteRacerState[]>([]);
 
   useEffect(() => {
+    const preset = getSavedGraphicsPreset();
     setPlayerId(getTabPlayerId());
-    setGraphicsPreset(getSavedGraphicsPreset());
+    setGraphicsPreset(preset);
+    // Warm up device RAM cache silently while sitting in the lobby!
+    preloadRaceAssets(preset);
   }, []);
 
+  // Freeze race parameters on LOADING/RACING, and ONLY update lightsOutAtLocal once everyone is ready!
   useEffect(() => {
     if (!room || !playerId) return;
     if (room.status === "LOBBY") {
@@ -124,12 +129,20 @@ export default function MultiplayerRoomPage({
 
     const seed = room.raceSeed ?? 1;
     setLockedRace((prev) => {
-      if (prev && prev.raceSeed === seed) return prev;
       const serverNow = room.serverTime ?? Date.now();
-      const remainMs = room.lightsOutAt ? Math.max(0, room.lightsOutAt - serverNow) : 0;
+      const remainMs = room.lightsOutAt ? Math.max(0, room.lightsOutAt - serverNow) : null;
+      const computedLights = remainMs !== null ? Date.now() + remainMs : null;
+
+      if (prev && prev.raceSeed === seed) {
+        if (prev.lightsOutAtLocal === null && computedLights !== null) {
+          return { ...prev, lightsOutAtLocal: computedLights };
+        }
+        return prev;
+      }
+
       return {
         raceSeed: seed,
-        lightsOutAtLocal: room.lightsOutAt ? Date.now() + remainMs : null,
+        lightsOutAtLocal: computedLights,
         trackId: room.settings.trackId,
         totalLaps: room.settings.totalLaps,
         mandatoryPitStops: room.settings.mandatoryPitStops,
@@ -225,6 +238,11 @@ export default function MultiplayerRoomPage({
       socket.off("room:notice", handleNotice);
       socket.off("connect", joinNow);
     };
+  }, [roomCode, playerId]);
+
+  const handleSceneReady = useCallback(() => {
+    if (!playerId) return;
+    getSocket().emit("race:ready", { code: roomCode, playerId });
   }, [roomCode, playerId]);
 
   const handleEmitLocalCar = useCallback((snap: CarNetSnapshot) => {
@@ -341,12 +359,22 @@ export default function MultiplayerRoomPage({
     updateSettings({ trackId: TRACK_LIST[nextIdx].id as CircuitId });
   };
 
-  if (room.status === "RACING" && lockedRace) {
+  if ((room.status === "LOADING" || room.status === "RACING") && lockedRace) {
+    const waitingPlayers = room.status === "LOADING";
+    const readyCount = room.readyPlayerIds?.length ?? 0;
+    const totalHumans = room.players.filter((p) => p.connected).length;
+
     return (
       <div className="relative">
         <GrandPrixRace
           key={lockedRace.raceSeed}
           isMultiplayer
+          waitForAllPlayersReady={waitingPlayers}
+          loadingStatusText={
+            waitingPlayers
+              ? `Waiting for drivers (${readyCount}/${totalHumans} ready)`
+              : undefined
+          }
           raceSeed={lockedRace.raceSeed}
           syncedLightsOutAt={lockedRace.lightsOutAtLocal}
           restoreState={restoreState}
@@ -359,6 +387,7 @@ export default function MultiplayerRoomPage({
           playerColor={lockedRace.playerColor}
           gridSlot={lockedRace.gridSlot}
           remoteRacers={remoteRacers}
+          onSceneReady={handleSceneReady}
           onLocalStateEmit={handleEmitLocalCar}
           onHostAiEmit={isHost ? handleEmitHostAi : undefined}
           onHitRemoteCar={handleHitRemoteCar}
@@ -378,7 +407,6 @@ export default function MultiplayerRoomPage({
 
   return (
     <div className="min-h-screen bg-white text-black lg:grid lg:grid-cols-[minmax(22rem,2fr)_3fr]">
-      {/* LEFT WHITE COLUMN: Code, Invite, Players, Color, Settings */}
       <main className="flex flex-col gap-5 px-5 py-6 sm:px-10">
         <header className="flex items-start justify-between gap-2">
           <div>
@@ -425,7 +453,6 @@ export default function MultiplayerRoomPage({
           </p>
         )}
 
-        {/* Starting Grid List */}
         <div>
           <p className="mb-1.5 text-sm font-bold">
             Players ({room.players.length}/8) • {totalGridCars} total cars
@@ -472,7 +499,6 @@ export default function MultiplayerRoomPage({
           </div>
         </div>
 
-        {/* Car Color */}
         <div>
           <p className="mb-1.5 text-sm font-bold">Your car color</p>
           <div className="grid grid-cols-4 gap-1.5">
@@ -495,7 +521,6 @@ export default function MultiplayerRoomPage({
           </div>
         </div>
 
-        {/* Compact Race Rules */}
         <div className="grid grid-cols-2 gap-3">
           <div>
             <p className="mb-1 text-xs font-bold uppercase">Laps</p>
@@ -567,7 +592,6 @@ export default function MultiplayerRoomPage({
           </div>
         </div>
 
-        {/* Main CTA */}
         {isHost ? (
           <button
             type="button"
@@ -597,6 +621,7 @@ export default function MultiplayerRoomPage({
               onClick={() => {
                 setGraphicsPreset(preset);
                 saveGraphicsPreset(preset);
+                preloadRaceAssets(preset);
               }}
               className={`border-2 border-black px-3 py-1 text-xs font-black uppercase ${focusRing} ${graphicsPreset === preset ? "bg-black text-white" : "bg-white text-black"
                 }`}
@@ -607,7 +632,6 @@ export default function MultiplayerRoomPage({
         </footer>
       </main>
 
-      {/* RIGHT RED TRACK STAGE */}
       <section
         aria-label="Track"
         className="flex min-h-[34rem] flex-col gap-4 bg-red-600 p-5 text-white sm:p-10 lg:sticky lg:top-0 lg:h-screen"

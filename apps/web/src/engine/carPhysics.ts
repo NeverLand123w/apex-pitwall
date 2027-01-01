@@ -21,6 +21,7 @@ const GEAR_SPEED_THRESHOLDS = [0, 85, 150, 215, 280, 345, 415, 480, 620];
 const REAL_BRAKE_DECEL = 258;
 const WHEELBASE = 38;
 const MAX_WHEEL_LOCK_TAN = Math.tan((24 * Math.PI) / 180);
+const BOOST_MAX_STEER_ANGLE = 0.14;
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -48,6 +49,7 @@ export class CarPhysics {
   lossOfControlTimer = 0;
   brakePressure = 0;
   throttleSmooth = 0;
+  private postBrakeThrottleRamp = 1;
 
   speed = 0;
   lateralSpeed = 0;
@@ -134,6 +136,7 @@ export class CarPhysics {
     this.inPitLane = snap.inPit;
     this.spinVel = 0;
     this.lossOfControlTimer = 0;
+    this.postBrakeThrottleRamp = 1;
   }
 
   reset(): void {
@@ -150,6 +153,7 @@ export class CarPhysics {
     this.lossOfControlTimer = 0;
     this.brakePressure = 0;
     this.throttleSmooth = 0;
+    this.postBrakeThrottleRamp = 1;
     this.speed = 0;
     this.lateralSpeed = 0;
     this.slipAngle = 0;
@@ -230,6 +234,7 @@ export class CarPhysics {
     this.lossOfControlTimer = 0;
     this.brakePressure = 0;
     this.throttleSmooth = 0;
+    this.postBrakeThrottleRamp = 1;
     this.retiredDNF = false;
     this.inPitLane = true;
     this.inPitBox = true;
@@ -252,11 +257,11 @@ export class CarPhysics {
   }
 
   applyImpactDamage(impactSpeed: number, sideSign = 1): number {
-    if (impactSpeed < 22) return 0;
+    if (impactSpeed < 28) return 0;
 
-    const severity = (impactSpeed - 22) / 140;
-    const wingDelta = clamp(severity * 52, 5, 78);
-    const chassisDelta = clamp(severity * 38, 3, 62);
+    const severity = (impactSpeed - 28) / 150;
+    const wingDelta = clamp(severity * 46, 4, 72);
+    const chassisDelta = clamp(severity * 32, 3, 56);
 
     this.frontWingDamage = clamp(this.frontWingDamage + wingDelta, 0, 100);
     this.chassisDamage = clamp(this.chassisDamage + chassisDelta, 0, 100);
@@ -267,6 +272,43 @@ export class CarPhysics {
     }
 
     return Math.round(wingDelta);
+  }
+
+  private computeCornerAssistDecel(
+    nearestIdx: number,
+    vForward: number,
+    trackWetness: number
+  ): number {
+    if (this.inPitLane || vForward < 140) return 0;
+
+    const samples = this.track.samples;
+    const n = samples.length;
+    let peakCurv = 0;
+    let peakIdx = nearestIdx;
+
+    for (let k = 3; k <= 14; k++) {
+      const idx = (nearestIdx + k) % n;
+      const c = Math.abs(samples[idx].curvature);
+      if (c > peakCurv) {
+        peakCurv = c;
+        peakIdx = idx;
+      }
+    }
+
+    if (peakCurv < 0.025) return 0;
+
+    const next = samples[(peakIdx + 1) % n];
+    const curr = samples[peakIdx];
+    const ds = Math.max(10, Math.hypot(next.x - curr.x, next.y - curr.y));
+    const geomKappa = peakCurv / ds;
+    if (geomKappa < 0.0005) return 0;
+
+    const wetScale = this.compound === "WET" ? 0.94 : Math.max(0.55, 1 - trackWetness * 0.42);
+    const assistCeiling = Math.sqrt((430 * wetScale) / geomKappa);
+    const excess = vForward - assistCeiling;
+    if (excess <= 0) return 0;
+
+    return Math.min(185, excess * 2.1);
   }
 
   step(input: DriverInput, currentLap: number, dt: number, trackWetness = 0): void {
@@ -337,34 +379,6 @@ export class CarPhysics {
     let vForward = this.vx * fx + this.vy * fy;
     let vLateral = this.vx * rx + this.vy * ry;
 
-    const throttleTarget =
-      input.analogThrottle !== undefined
-        ? clamp(input.analogThrottle, 0, 1)
-        : input.throttle
-          ? 1
-          : 0;
-    const brakeTarget =
-      input.analogBrake !== undefined ? clamp(input.analogBrake, 0, 1) : input.brake ? 1 : 0;
-
-    const canUseErs = input.ersBoost && throttleTarget > 0.1 && this.ers > 1 && this.fuel > 0;
-    this.ersActive = canUseErs;
-    this.braking = brakeTarget > 0.08 && vForward > 10;
-
-    this.throttleSmooth += (throttleTarget - this.throttleSmooth) * Math.min(1, 14 * dt);
-    if (this.braking) {
-      this.brakePressure += (brakeTarget - this.brakePressure) * Math.min(1, 10 * dt);
-    } else {
-      this.brakePressure = Math.max(0, this.brakePressure - dt * 13.0);
-    }
-
-    if (canUseErs) {
-      this.ers = Math.max(0, this.ers - CAR_TUNING.ERS_DRAIN_PER_SEC * dt);
-    } else if (this.braking) {
-      this.ers = Math.min(100, this.ers + CAR_TUNING.ERS_RECHARGE_BRAKING_PER_SEC * dt);
-    } else {
-      this.ers = Math.min(100, this.ers + CAR_TUNING.ERS_RECHARGE_PASSIVE_PER_SEC * dt);
-    }
-
     const rawSteer =
       input.analogSteer !== undefined
         ? clamp(input.analogSteer, -1, 1)
@@ -386,6 +400,62 @@ export class CarPhysics {
     const steerSmooth = 1 - Math.exp(-steerRate * dt);
     this.steerAngle += (targetSteerAngle - this.steerAngle) * steerSmooth;
     const steerNorm = this.steerAngle / 0.55;
+
+    const rawThrottleTarget =
+      input.analogThrottle !== undefined
+        ? clamp(input.analogThrottle, 0, 1)
+        : input.throttle
+          ? 1
+          : 0;
+    const brakeTarget =
+      input.analogBrake !== undefined ? clamp(input.analogBrake, 0, 1) : input.brake ? 1 : 0;
+
+    if (brakeTarget > 0.08) {
+      this.postBrakeThrottleRamp = 0;
+    } else {
+      this.postBrakeThrottleRamp = Math.min(1, this.postBrakeThrottleRamp + dt / 1.0);
+    }
+    const postBrakeScale = Math.pow(this.postBrakeThrottleRamp, 1.3);
+
+    const turnAmount = clamp(Math.abs(steerNorm), 0, 1);
+    const cornerThrottleScale = 1.0 - turnAmount * 0.6;
+
+    const assistBrakeDecel =
+      brakeTarget <= 0.08
+        ? this.computeCornerAssistDecel(surf.nearestSampleIndex, vForward, trackWetness)
+        : 0;
+    const assistThrottleCut = assistBrakeDecel > 0 ? 0.25 : 1.0;
+
+    const throttleTarget =
+      brakeTarget > 0.08
+        ? 0
+        : rawThrottleTarget * postBrakeScale * cornerThrottleScale * assistThrottleCut;
+
+    const wheelNearlyStraight = Math.abs(this.steerAngle) < BOOST_MAX_STEER_ANGLE;
+    const canUseErs =
+      brakeTarget <= 0.08 &&
+      input.ersBoost &&
+      wheelNearlyStraight &&
+      rawThrottleTarget > 0.1 &&
+      this.ers > 1 &&
+      this.fuel > 0;
+    this.ersActive = canUseErs;
+    this.braking = brakeTarget > 0.08 && vForward > 10;
+
+    this.throttleSmooth += (throttleTarget - this.throttleSmooth) * Math.min(1, 14 * dt);
+    if (this.braking) {
+      this.brakePressure += (brakeTarget - this.brakePressure) * Math.min(1, 10 * dt);
+    } else {
+      this.brakePressure = Math.max(0, this.brakePressure - dt * 13.0);
+    }
+
+    if (canUseErs) {
+      this.ers = Math.max(0, this.ers - CAR_TUNING.ERS_DRAIN_PER_SEC * dt);
+    } else if (this.braking) {
+      this.ers = Math.min(100, this.ers + CAR_TUNING.ERS_RECHARGE_BRAKING_PER_SEC * dt);
+    } else {
+      this.ers = Math.min(100, this.ers + CAR_TUNING.ERS_RECHARGE_PASSIVE_PER_SEC * dt);
+    }
 
     let tcPowerCut = 1.0;
     if (this.throttleSmooth > 0.25 && vForward > 0) {
@@ -438,9 +508,11 @@ export class CarPhysics {
       } else {
         vForward -= CAR_TUNING.ACCELERATION * 0.46 * brakeTarget * dt;
       }
+    } else if (assistBrakeDecel > 0 && vForward > 10) {
+      vForward = Math.max(0, vForward - assistBrakeDecel * dt);
     }
 
-    const engineBrake = throttleTarget < 0.05 && brakeTarget < 0.05 && absSpeed > 15 ? 46 : 0;
+    const engineBrake = rawThrottleTarget < 0.05 && brakeTarget < 0.05 && absSpeed > 15 ? 46 : 0;
     const cornerScrubDrag = Math.abs(steerNorm) * speedNorm * 92;
     const gravelDragMult = inDeepGravel ? 3.8 : surfaceProps.dragMult;
     const dragCoeff = 0.22 * gravelDragMult * wingDragPenalty;
@@ -464,7 +536,7 @@ export class CarPhysics {
         ? 1.18
         : this.braking && slickWetSeverity > 0.25
           ? 0.72
-          : throttleTarget > 0.5 && absSpeed > 260
+          : rawThrottleTarget > 0.5 && absSpeed > 260
             ? 0.9
             : 1.0;
 
@@ -509,13 +581,13 @@ export class CarPhysics {
     const lateralGripStrength = Math.max(
       2.2,
       48.0 *
-      aeroDownforce *
-      totalGrip *
-      wornSlideMult *
-      grassSlideMult *
-      wetLateralCut *
-      stunGripCut *
-      tcLateralBoost
+        aeroDownforce *
+        totalGrip *
+        wornSlideMult *
+        grassSlideMult *
+        wetLateralCut *
+        stunGripCut *
+        tcLateralBoost
     );
     vLateral *= Math.exp(-lateralGripStrength * dt);
 
@@ -538,7 +610,6 @@ export class CarPhysics {
     this.x += this.vx * dt;
     this.y += this.vy * dt;
 
-    // 100% Airtight Barrier Collision (Pit Wall + Outer Pit Corridor + Full Circuit Perimeter)
     this.resolvePitWallAndOuterCorridorCollision();
     this.resolveTrackBarrierCollision();
 
@@ -548,8 +619,8 @@ export class CarPhysics {
       Math.abs(this.speed) > 25 ? Math.atan2(this.lateralSpeed, Math.abs(this.speed)) : 0;
 
     this.updateGearAndRpm(Math.abs(this.speed));
-    this.updateTyres(throttleTarget > 0.1, rawSteer, dt, trackWetness);
-    this.updateFuel(throttleTarget, currentLap, dt);
+    this.updateTyres(this.throttleSmooth > 0.1, rawSteer, dt, trackWetness);
+    this.updateFuel(this.throttleSmooth, currentLap, dt);
 
     if (Math.abs(this.speed) > 60) {
       const grimeMult = this.surface === "GRASS" ? 4.0 : trackWetness > 0.2 ? 2.2 : 1.0;
@@ -557,41 +628,42 @@ export class CarPhysics {
     }
   }
 
+  /** Smooth realistic barrier physics — glancing scrapes slide cleanly instead of exploding! */
   private applyWallBounce(outX: number, outY: number): void {
     const vOut = this.vx * outX + this.vy * outY;
-    const totalSpeed = Math.hypot(this.vx, this.vy);
-    const effectiveImpact = Math.max(vOut, totalSpeed * 0.35);
+    if (vOut <= 0) return;
 
-    if (vOut > 0) {
-      const retention = effectiveImpact > 150 ? 0.32 : effectiveImpact > 80 ? 0.54 : 0.72;
-      this.vx -= outX * vOut * 1.32;
-      this.vy -= outY * vOut * 1.32;
-      this.vx *= retention;
-      this.vy *= retention;
+    const effectiveImpact = vOut;
+    const isGlancing = effectiveImpact < 55;
 
-      if (effectiveImpact > 28) {
-        const rightX = -Math.sin(this.angle);
-        const rightY = Math.cos(this.angle);
-        const sideSign = outX * rightX + outY * rightY >= 0 ? 1 : -1;
-        const dmg = this.applyImpactDamage(effectiveImpact, sideSign);
-        this.applyCollisionImpulse(
-          -outX * Math.min(140, effectiveImpact * 0.45),
-          -outY * Math.min(140, effectiveImpact * 0.45),
-          -sideSign * Math.min(4.8, effectiveImpact * 0.022),
-          Math.min(0.55, effectiveImpact / 260)
-        );
-        this.lastImpact = { impactSpeed: effectiveImpact, damageAdded: dmg };
-      }
+    const bounceRestitution = isGlancing ? 0.08 : 0.22;
+    this.vx -= outX * vOut * (1 + bounceRestitution);
+    this.vy -= outY * vOut * (1 + bounceRestitution);
+
+    const scrub = effectiveImpact > 140 ? 0.72 : effectiveImpact > 75 ? 0.86 : 0.96;
+    this.vx *= scrub;
+    this.vy *= scrub;
+
+    if (effectiveImpact > 52) {
+      const rightX = -Math.sin(this.angle);
+      const rightY = Math.cos(this.angle);
+      const sideSign = outX * rightX + outY * rightY >= 0 ? 1 : -1;
+      const dmg = this.applyImpactDamage(effectiveImpact, sideSign);
+      this.applyCollisionImpulse(
+        0,
+        0,
+        -sideSign * Math.min(2.6, (effectiveImpact - 52) * 0.015),
+        effectiveImpact > 120 ? Math.min(0.32, (effectiveImpact - 120) / 300) : 0
+      );
+      this.lastImpact = { impactSpeed: effectiveImpact, damageAdded: dmg };
     }
   }
 
-  /** Solid pit-wall divider + solid outer pit-lane guardrail along the entire pit entry/exit */
   private resolvePitWallAndOuterCorridorCollision(): void {
     const pw = this.track.data.pitWall;
     const halfLen = pw.length * 0.5 + 6;
     const wallHalfThick = 15.5;
 
-    // 1. Concrete Pit Wall dividing main straight & pit lane
     const withinX =
       (this.x >= pw.x - halfLen && this.x <= pw.x + halfLen) ||
       (this.prevX >= pw.x - halfLen && this.prevX <= pw.x + halfLen);
@@ -609,7 +681,6 @@ export class CarPhysics {
       }
     }
 
-    // 2. Outer Pit-Lane Corridor Wall (prevents driving past pit entry/exit/garages into grass!)
     const pitPts = this.track.pitSamples;
     const pitFirst = pitPts[0];
     const pitLast = pitPts[pitPts.length - 1];
@@ -630,7 +701,7 @@ export class CarPhysics {
       }
 
       const pt = pitPts[bestIdx];
-      const maxOuterY = pt.y + 30; // Exact inner face of the outer pit-lane guardrail & garage wall
+      const maxOuterY = pt.y + 30;
       if (this.y > maxOuterY) {
         this.y = maxOuterY;
         this.applyWallBounce(0, 1);
@@ -638,14 +709,12 @@ export class CarPhysics {
     }
   }
 
-  /** Solid continuous circuit perimeter barriers matching every visible wall 1-to-1 */
   private resolveTrackBarrierCollision(): void {
     const surf = detectSurface(this.x, this.y, this.track, this.personalPitBox);
     const pw = this.track.data.pitWall;
     const pitOpenZone =
       Math.abs(this.y - pw.y) < 220 && Math.abs(this.x - pw.x) < pw.length * 0.92;
 
-    // Inside pit lane, outer corridor & pit wall already clamp both sides cleanly
     if (surf.inPitLane && pitOpenZone) return;
 
     const halfW = this.track.data.trackWidth * 0.5;
@@ -660,10 +729,8 @@ export class CarPhysics {
     const outX = dx / dist;
     const outY = dy / dist;
 
-    // Allow crossing into the pit lane ONLY on the pit-lane side inside pitOpenZone
     if (pitOpenZone && outY > 0.35) return;
 
-    // Match exact inner face of visible continuous barriers minus car hull margin (~11 units)
     let barrierRadius: number;
     if (isStreet) {
       barrierRadius = halfW + 7;

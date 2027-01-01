@@ -109,26 +109,26 @@ export function RaceHudLayer(props: RaceHudLayerProps) {
     ? null
     : props.stewardBanner
       ? {
-          title: props.stewardBanner.title,
-          detail: props.stewardBanner.detail,
-          tone: ({ red: "danger", amber: "warn", emerald: "good" } as const)[
-            props.stewardBanner.tone
-          ],
-        }
+        title: props.stewardBanner.title,
+        detail: props.stewardBanner.detail,
+        tone: ({ red: "danger", amber: "warn", emerald: "good" } as const)[
+          props.stewardBanner.tone
+        ],
+      }
       : hud.safetyCarPhase !== "NONE"
         ? {
-            tone: "warn",
-            title:
-              hud.safetyCarPhase === "IN_THIS_LAP"
-                ? "SC IN THIS LAP"
-                : "SAFETY CAR (<195 km/h)",
-            detail: "No overtaking",
-          }
+          tone: "warn",
+          title:
+            hud.safetyCarPhase === "IN_THIS_LAP"
+              ? "SC IN THIS LAP"
+              : "SAFETY CAR (<195 km/h)",
+          detail: "No overtaking",
+        }
         : hud.inPitLane && !props.pitMenuOpen && !hud.retiredDNF
           ? {
-              tone: "info",
-              title: hud.inPitBox ? "STOP FOR PIT MENU" : "PIT LANE — YELLOW BOX",
-            }
+            tone: "info",
+            title: hud.inPitBox ? "STOP FOR PIT MENU" : "PIT LANE — YELLOW BOX",
+          }
           : !hud.inPitLane && hud.pitGhosted && !hud.retiredDNF
             ? { tone: "info", title: "PIT EXIT (GHOSTED)" }
             : activeAlert
@@ -267,13 +267,19 @@ function MobileMicroHud({
             {hud.compound[0]}{maxWear}%
           </span>
         </div>
-        <div className="mt-0.5 grid w-24 grid-cols-2 gap-1">
-          <div className="h-[3px] overflow-hidden rounded-full bg-white/15">
-            <div className="h-full" style={{ width: `${hud.fuelPct}%`, background: fuelTone }} />
-          </div>
-          <div className="h-[3px] overflow-hidden rounded-full bg-white/15">
-            <div className="h-full bg-[#4aa8ff]" style={{ width: `${hud.ers}%` }} />
-          </div>
+        <div className="mt-1 flex w-44 flex-col gap-1 text-[11px] font-bold leading-none">
+          {[
+            { label: "FUEL", value: hud.fuelPct, color: fuelTone },
+            { label: "ERS", value: hud.ers, color: "#4aa8ff" },
+          ].map((bar) => (
+            <div key={bar.label} className="flex items-center gap-1.5">
+              <span className="w-8 text-zinc-200">{bar.label}</span>
+              <div className="h-2 flex-1 overflow-hidden rounded-full bg-white/20">
+                <div className="h-full" style={{ width: `${bar.value}%`, background: bar.color }} />
+              </div>
+              <span className="w-9 text-right text-white">{Math.round(bar.value)}%</span>
+            </div>
+          ))}
         </div>
       </div>
 
@@ -321,21 +327,22 @@ function MobileMicroHud({
 function MobileMicroMessages({ hud, notice }: { hud: HudSnapshot; notice: RaceNotice | null }) {
   const lights = hud.raceControl.startPhase === "LIGHTS";
   return (
-    <div className="pointer-events-none fixed left-1/2 top-10 z-20 flex -translate-x-1/2 flex-col items-center gap-1">
-      {lights && (
-        <div className="flex gap-1.5 rounded-full bg-black/65 px-3 py-1 ring-1 ring-white/15">
-          {[0, 1, 2, 3, 4].map((i) => (
-            <div
-              key={i}
-              className={`h-3.5 w-3.5 rounded-full ${
-                i < hud.raceControl.redLightsLit
-                  ? "bg-[#e5383b] shadow-[0_0_8px_#e5383b]"
-                  : "bg-[#262c35]"
+    <div
+      className="pointer-events-none fixed left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-1"
+      style={{ top: "calc(env(safe-area-inset-top, 0px) + 76px)" }}
+    >      {lights && (
+      <div className="flex gap-1.5 rounded-full bg-black/65 px-3 py-1 ring-1 ring-white/15">
+        {[0, 1, 2, 3, 4].map((i) => (
+          <div
+            key={i}
+            className={`h-3.5 w-3.5 rounded-full ${i < hud.raceControl.redLightsLit
+                ? "bg-[#e5383b] shadow-[0_0_8px_#e5383b]"
+                : "bg-[#262c35]"
               }`}
-            />
-          ))}
-        </div>
-      )}
+          />
+        ))}
+      </div>
+    )}
       {notice && (
         <div
           role="status"
@@ -374,9 +381,8 @@ function Tower({ hud }: { hud: HudSnapshot }) {
 
       <div className="border-t border-white/10 px-3 py-2">
         <div
-          className={`text-2xl font-semibold ${
-            rc.currentLapInvalidated ? "text-[#e5383b] line-through" : ""
-          }`}
+          className={`text-2xl font-semibold ${rc.currentLapInvalidated ? "text-[#e5383b] line-through" : ""
+            }`}
         >
           {formatLapTime(rc.currentLapMs)}
         </div>
@@ -400,9 +406,8 @@ function Tower({ hud }: { hud: HudSnapshot }) {
         {standings.slice(start, start + 3).map((s) => (
           <div
             key={s.id}
-            className={`flex items-center gap-2 px-3 py-0.5 text-sm ${
-              s.isPlayer ? "bg-white/10 font-bold" : ""
-            }`}
+            className={`flex items-center gap-2 px-3 py-0.5 text-sm ${s.isPlayer ? "bg-white/10 font-bold" : ""
+              }`}
           >
             <span className={`w-5 ${MUTED}`}>{s.position}</span>
             <span className="h-3.5 w-1" style={{ background: s.color }} />
@@ -443,9 +448,8 @@ const Btn = ({
   <button
     onMouseDown={(e) => e.preventDefault()}
     onClick={onClick}
-    className={`flex h-9 items-center gap-1.5 px-2.5 text-sm hover:bg-white/10 focus-visible:outline focus-visible:outline-2 ${
-      off ? MUTED : ""
-    }`}
+    className={`flex h-9 items-center gap-1.5 px-2.5 text-sm hover:bg-white/10 focus-visible:outline focus-visible:outline-2 ${off ? MUTED : ""
+      }`}
   >
     {children}
     {k && <kbd className={`font-sans text-[10px] ${MUTED}`}>{k}</kbd>}
@@ -505,11 +509,10 @@ function Messages({ hud, notice }: { hud: HudSnapshot; notice: RaceNotice | null
           {[0, 1, 2, 3, 4].map((i) => (
             <div
               key={i}
-              className={`h-8 w-8 rounded-full ${
-                i < hud.raceControl.redLightsLit
+              className={`h-8 w-8 rounded-full ${i < hud.raceControl.redLightsLit
                   ? "bg-[#e5383b] shadow-[0_0_16px_#e5383b]"
                   : "bg-[#262c35]"
-              }`}
+                }`}
             />
           ))}
         </div>

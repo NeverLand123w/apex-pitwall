@@ -25,10 +25,22 @@ import {
 const PORT = Number(process.env.PORT ?? 4000);
 const ALLOWED_ORIGINS = (process.env.WEB_ORIGIN ?? "http://localhost:3000,http://127.0.0.1:3000")
   .split(",")
-  .map((s) => s.trim());
+  .map((s) => s.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+
+const isOriginAllowed = (origin: string | undefined): boolean => {
+  if (!origin) return true;
+  const clean = origin.replace(/\/+$/, "");
+  return ALLOWED_ORIGINS.includes("*") || ALLOWED_ORIGINS.includes(clean);
+};
 
 const app = express();
-app.use(cors({ origin: ALLOWED_ORIGINS, credentials: true }));
+app.use(
+  cors({
+    origin: (origin, cb) => cb(null, isOriginAllowed(origin)),
+    credentials: true,
+  })
+);
 app.use(express.json({ limit: "256kb" }));
 
 const roomManager = new RoomManager();
@@ -69,7 +81,7 @@ app.post("/api/daily/submit", (req, res) => {
 const httpServer = http.createServer(app);
 const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
   cors: {
-    origin: ALLOWED_ORIGINS,
+    origin: (origin, cb) => cb(null, isOriginAllowed(origin)),
     methods: ["GET", "POST"],
   },
 });
@@ -188,10 +200,29 @@ io.on("connection", (socket) => {
     const parsed = roomActionSchema.safeParse(raw);
     if (!parsed.success) return cb({ ok: false, error: "Invalid payload" });
 
-    const res = roomManager.startRace(socket.id, parsed.data.code, parsed.data.playerId);
+    const res = roomManager.startRace(
+      socket.id,
+      parsed.data.code,
+      parsed.data.playerId,
+      (startedRoom) => {
+        io.to(startedRoom.code).emit("room:state", startedRoom);
+      }
+    );
     if (!res.ok) return cb(res);
     io.to(res.room.code).emit("room:state", res.room);
     cb({ ok: true });
+  });
+
+  socket.on("race:ready", (raw) => {
+    const parsed = roomActionSchema.safeParse(raw);
+    if (!parsed.success) return;
+    const res = roomManager.markPlayerSceneReady(
+      socket.id,
+      parsed.data.code,
+      parsed.data.playerId
+    );
+    if (!res.ok) return;
+    io.to(res.room.code).emit("room:state", res.room);
   });
 
   socket.on("room:returnLobby", (raw, cb) => {
@@ -304,6 +335,7 @@ io.on("connection", (socket) => {
   });
 });
 
-httpServer.listen(PORT, () => {
-  console.log(`APEX PITWALL Multiplayer Server listening on http://localhost:${PORT}`);
+httpServer.listen(PORT, "0.0.0.0", () => {
+  console.log(`APEX PITWALL Multiplayer Server listening on http://0.0.0.0:${PORT}`);
+  console.log(`Allowed WEB_ORIGIN: ${ALLOWED_ORIGINS.join(", ")}`);
 });

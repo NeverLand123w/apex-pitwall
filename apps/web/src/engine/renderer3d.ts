@@ -34,6 +34,14 @@ import {
   type RealisticSpraySystem,
 } from "./rendererTextures";
 
+import {
+  loadCarTemplateCached,
+  loadGrassColorCached,
+  loadGrassNormalCached,
+  loadGrassRoughnessCached,
+  loadHdrSkyCached,
+} from "./assetCache";
+
 const ASSET_PATHS = {
   HDR_SKY: "/assets/sky.hdr",
   CAR_GLB_PRIMARY: "/assets/race_car.glb",
@@ -451,139 +459,65 @@ export class RaceRenderer3D {
       onProgress?.(Math.min(1, doneJobs / totalJobs), doneJobs >= totalJobs ? "Ready" : label);
     };
 
-    const loadTexWithFallback = (
-      urls: readonly [string, string],
-      onLoaded: (tex: THREE.Texture) => void,
-      label: string
-    ) => {
-      const loader = new THREE.TextureLoader();
-      loader.load(
-        urls[0],
-        (tex) => {
-          if (this.disposed) {
-            tex.dispose();
-            return;
-          }
-          onLoaded(tex);
-          stepDone(label);
-        },
-        undefined,
-        () => {
-          loader.load(
-            urls[1],
-            (tex) => {
-              if (this.disposed) {
-                tex.dispose();
-                return;
-              }
-              onLoaded(tex);
-              stepDone(label);
-            },
-            undefined,
-            () => stepDone(label)
-          );
-        }
-      );
-    };
-
     if (this.graphicsPreset !== "HIGH") {
       stepDone("Cloud sky ready");
     } else {
-      const rgbeLoader = new RGBELoader();
-      rgbeLoader.load(
-        ASSET_PATHS.HDR_SKY,
-        (hdrTex) => {
-          if (this.disposed) {
-            hdrTex.dispose();
-            return;
-          }
-          hdrTex.mapping = THREE.EquirectangularReflectionMapping;
+      void loadHdrSkyCached().then((hdrTex) => {
+        if (this.disposed) return;
+        if (hdrTex) {
           this.scene.environment = hdrTex;
           this.scene.environmentIntensity = 0.78;
           this.hasRealHdrSky = true;
-          stepDone("Loaded HDR reflections");
-        },
-        undefined,
-        () => stepDone("Using cloud sky")
-      );
+        }
+        stepDone("HDR ready");
+      });
     }
 
-    const gltfLoader = new GLTFLoader();
-    const attachGlb = (scene: THREE.Group) => {
+    void loadCarTemplateCached().then((template) => {
       if (this.disposed) return;
-      const normalized = normalizeGlbCarModel(scene);
-      this.glbCarTemplate = normalized;
+      if (template) {
+        this.glbCarTemplate = template;
+        this.playerProceduralBody.visible = false;
+        this.playerFallbackBrakeLight.visible = false;
+        this.carGroup.add(cloneGlbCarWithLivery(template));
 
-      this.playerProceduralBody.visible = false;
-      this.playerFallbackBrakeLight.visible = false;
-      this.carGroup.add(cloneGlbCarWithLivery(normalized));
-
-      for (const [id, rig] of this.rivalRigs.entries()) {
-        if (rig.glbAttached) continue;
-        rig.proceduralBody.visible = false;
-        rig.fallbackBrakeLight.visible = false;
-        rig.root.add(
-          cloneGlbCarWithLivery(normalized, id === "safety-car" ? "#e4e4e7" : rig.color)
-        );
-        rig.glbAttached = true;
+        for (const [id, rig] of this.rivalRigs.entries()) {
+          if (rig.glbAttached) continue;
+          rig.proceduralBody.visible = false;
+          rig.fallbackBrakeLight.visible = false;
+          rig.root.add(
+            cloneGlbCarWithLivery(template, id === "safety-car" ? "#e4e4e7" : rig.color)
+          );
+          rig.glbAttached = true;
+        }
       }
-      stepDone("Loaded 3D chassis");
-    };
-
-    gltfLoader.load(
-      ASSET_PATHS.CAR_GLB_PRIMARY,
-      (gltf) => attachGlb(gltf.scene),
-      undefined,
-      () => {
-        gltfLoader.load(
-          ASSET_PATHS.CAR_GLB_FALLBACK,
-          (gltf) => attachGlb(gltf.scene),
-          undefined,
-          () => stepDone("Sculpted chassis ready")
-        );
-      }
-    );
+      stepDone("Chassis ready");
+    });
 
     if (!isStreet) {
-      const configureGrassTex = (tex: THREE.Texture, isColor: boolean) => {
-        tex.wrapS = THREE.RepeatWrapping;
-        tex.wrapT = THREE.RepeatWrapping;
-        tex.repeat.set(180, 180);
-        tex.anisotropy = this.graphicsPreset === "LOW" ? 1 : 4;
-        if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
-      };
-
-      loadTexWithFallback(
-        ASSET_PATHS.GRASS_COLOR,
-        (tex) => {
-          configureGrassTex(tex, true);
+      void loadGrassColorCached().then((tex) => {
+        if (!this.disposed && tex) {
           this.groundMat.map = tex;
           this.groundMat.needsUpdate = true;
-        },
-        "Loaded terrain"
-      );
-
-      loadTexWithFallback(
-        ASSET_PATHS.GRASS_NORMAL,
-        (tex) => {
-          configureGrassTex(tex, false);
+        }
+        stepDone("Terrain ready");
+      });
+      void loadGrassNormalCached().then((tex) => {
+        if (!this.disposed && tex) {
           this.loadedGrassNormal = tex;
           this.groundMat.normalMap = GRAPHICS_PRESETS[this.graphicsPreset].normalMaps ? tex : null;
           this.groundMat.normalScale.set(1.0, 1.0);
           this.groundMat.needsUpdate = true;
-        },
-        "Loaded terrain normals"
-      );
-
-      loadTexWithFallback(
-        ASSET_PATHS.GRASS_ROUGHNESS,
-        (tex) => {
-          configureGrassTex(tex, false);
+        }
+        stepDone("Normals ready");
+      });
+      void loadGrassRoughnessCached().then((tex) => {
+        if (!this.disposed && tex) {
           this.groundMat.roughnessMap = tex;
           this.groundMat.needsUpdate = true;
-        },
-        "Loaded terrain finish"
-      );
+        }
+        stepDone("Surface ready");
+      });
     }
   }
 

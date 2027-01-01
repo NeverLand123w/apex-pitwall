@@ -234,7 +234,6 @@ export class AiRivalManager {
       const signedPreStart =
         startRel > this.sampleCount * 0.5 ? startRel - this.sampleCount : startRel;
 
-      // Dedicated parked spot along the paddock pit lane so finished AI cars park cleanly side-by-side
       const spreadFrac = aiCount > 1 ? aiPlaced / (aiCount - 1) - 0.5 : 0;
       const parkSlotX = basePit.x + spreadFrac * parkSpan * 2;
       const parkSlotY = basePit.y + 8;
@@ -338,7 +337,6 @@ export class AiRivalManager {
       ai.prevY = ai.y;
       ai.prevAngle = ai.angle;
 
-      // Finished & cleanly parked in pit garage — stays completely stationary!
       if (ai.pitState === "FINISHED_PARKED") {
         ai.speed = 0;
         ai.steerAngle = 0;
@@ -347,7 +345,6 @@ export class AiRivalManager {
         continue;
       }
 
-      // Smooth cooldown roll into dedicated pit-lane parking bay after crossing the chequered flag
       if (ai.pitState === "PARK_COOLDOWN") {
         const dxPark = ai.parkSlotX - ai.x;
         const dyPark = ai.parkSlotY - ai.y;
@@ -364,7 +361,6 @@ export class AiRivalManager {
           continue;
         }
 
-        // Pull right into pit lane first, then glide smoothly to assigned bay
         const desiredAngle = Math.atan2(dyPark, dxPark);
         const diff = shortestAngleDelta(ai.angle, desiredAngle);
         ai.steerAngle = Math.max(-0.55, Math.min(0.55, diff * 1.4));
@@ -765,6 +761,7 @@ export class AiRivalManager {
       ai.y += (Math.sin(ai.angle) * ai.speed + ai.knockVy) * dt;
       this.clampAiToBarrier(ai);
 
+      // Tightened exact OBB collision (zero air-gap phantom hits!)
       if (!playerGhosted) {
         const aiVx = Math.cos(ai.angle) * ai.speed + ai.knockVx;
         const aiVy = Math.sin(ai.angle) * ai.speed + ai.knockVy;
@@ -787,15 +784,15 @@ export class AiRivalManager {
         );
 
         if (contact) {
-          const sep = contact.overlap + 0.25;
+          const sep = contact.overlap + 0.15;
           player.x += contact.nx * sep * 0.52;
           player.y += contact.ny * sep * 0.52;
           ai.x -= contact.nx * sep * 0.48;
           ai.y -= contact.ny * sep * 0.48;
 
-          if (contact.closingSpeed > 6) {
+          if (contact.closingSpeed > 14) {
             const stunSec =
-              contact.closingSpeed > 85 ? Math.min(0.42, (contact.closingSpeed - 85) / 260) : 0;
+              contact.closingSpeed > 105 ? Math.min(0.32, (contact.closingSpeed - 105) / 300) : 0;
             if (player.applyCollisionImpulse) {
               player.applyCollisionImpulse(contact.dvAx, contact.dvAy, contact.spinA, stunSec);
             } else {
@@ -810,15 +807,15 @@ export class AiRivalManager {
             ai.knockVx = newAiVx - Math.cos(ai.angle) * ai.speed;
             ai.knockVy = newAiVy - Math.sin(ai.angle) * ai.speed;
 
-            if (contact.closingSpeed > 85 && Math.abs(contact.spinB) > 0.6) {
-              ai.spinVel = contact.spinB * 1.4;
-              ai.spinRecoveryTimer = Math.min(1.6, 0.45 + (contact.closingSpeed - 85) / 150);
+            if (contact.closingSpeed > 105 && Math.abs(contact.spinB) > 0.5) {
+              ai.spinVel = contact.spinB * 1.2;
+              ai.spinRecoveryTimer = Math.min(1.2, 0.35 + (contact.closingSpeed - 105) / 180);
               ai.knockVx = newAiVx;
               ai.knockVy = newAiVy;
             }
 
-            if (contact.closingSpeed > 42) {
-              ai.damage = Math.min(100, ai.damage + (contact.closingSpeed - 42) * 0.45);
+            if (contact.closingSpeed > 65) {
+              ai.damage = Math.min(100, ai.damage + (contact.closingSpeed - 65) * 0.4);
               if (ai.damage >= 100) ai.retiredDNF = true;
             }
 
@@ -998,7 +995,6 @@ export class AiRivalManager {
       })),
     ];
 
-    // Finished cars always rank above unfinished cars, sorted by exact finishTimeMs!
     list.sort((a, b) => {
       if (a.finished && b.finished) {
         return (a.finishTimeMs ?? Infinity) - (b.finishTimeMs ?? Infinity);

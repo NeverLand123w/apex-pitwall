@@ -1,3 +1,4 @@
+// apps/web/src/engine/surface.ts
 import type { SurfaceType } from "@apex/shared";
 import type { BuiltTrack } from "./tracks/circuits";
 
@@ -40,17 +41,9 @@ export function detectSurface(
   const signedOffset =
     (x - nearestSample.x) * nearestSample.nx + (y - nearestSample.y) * nearestSample.ny;
 
-  const isCorner = Math.abs(nearestSample.curvature) >= 0.022;
-  const onInsideSide = signedOffset * nearestSample.curvature > 0;
-  const isCuttingInsideCorner =
-    isCorner && onInsideSide && distFromCenter > halfTrackW + kerbW + 6;
-
-  // Check personal pit box rectangle (slightly generous around the 82x42 painted yellow bay)
   const activeBox = customPitBox ?? track.pitBoxPoint;
-  const inPitBox =
-    Math.abs(x - activeBox.x) <= 54 && Math.abs(y - activeBox.y) <= 36;
+  const inPitBox = Math.abs(x - activeBox.x) <= 58 && Math.abs(y - activeBox.y) <= 42;
 
-  // Check full pit-lane corridor (widened from 34 -> 42 to match 68-unit pit asphalt)
   let pitDistSq = Infinity;
   for (let i = 0; i < track.pitSamples.length; i++) {
     const dx = x - track.pitSamples[i].x;
@@ -58,9 +51,14 @@ export function detectSurface(
     const dSq = dx * dx + dy * dy;
     if (dSq < pitDistSq) pitDistSq = dSq;
   }
-
   const pitDist = Math.sqrt(pitDistSq);
-  const inPitLane = inPitBox || (pitDist <= 42 && distFromCenter > halfTrackW - 6);
+
+  const pw = track.data.pitWall;
+  const inPitPaddockZone =
+    Math.abs(x - pw.x) <= pw.length * 0.62 && y >= pw.y - 10 && y <= pw.y + 185;
+
+  const inPitLane =
+    inPitBox || inPitPaddockZone || (pitDist <= 68 && distFromCenter > halfTrackW - 8);
 
   if (inPitLane) {
     return {
@@ -74,6 +72,14 @@ export function detectSurface(
       inPitBox,
     };
   }
+
+  const isCorner = Math.abs(nearestSample.curvature) >= 0.022;
+  const onInsideSide = signedOffset * nearestSample.curvature > 0;
+  const isCuttingInsideCorner =
+    pitDist > 95 &&
+    isCorner &&
+    onInsideSide &&
+    distFromCenter > halfTrackW + kerbW + 8;
 
   if (distFromCenter <= halfTrackW) {
     return {

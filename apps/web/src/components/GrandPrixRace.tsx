@@ -2,6 +2,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Saira_Semi_Condensed } from "next/font/google";
 import {
   SIMULATION,
   type CarHitPayload,
@@ -64,6 +65,11 @@ import { TouchControls } from "@/components/TouchControls";
 import type { MinimapMode } from "@/components/AssettoMinimap";
 import type { ProximityBlip } from "@/components/ProximityArrows";
 
+const displayFont = Saira_Semi_Condensed({
+  subsets: ["latin"],
+  weight: ["600", "700", "900"],
+});
+
 export interface RemoteRacerState extends RenderRival3DState {
   lap: number;
   progressScore: number;
@@ -84,12 +90,15 @@ export interface GrandPrixRaceProps {
   gridSlot?: number;
   isMultiplayer?: boolean;
   isDaily?: boolean;
+  waitForAllPlayersReady?: boolean;
+  loadingStatusText?: string;
   raceSeed?: number;
   syncedLightsOutAt?: number | null;
   restoreState?: CarNetSnapshot | null;
   ghostFrames?: GhostFrame[];
   ghostLabel?: string;
   remoteRacers?: RemoteRacerState[];
+  onSceneReady?: () => void;
   onLocalStateEmit?: (state: CarNetSnapshot) => void;
   onHostAiEmit?: (aiCars: RemoteCarBroadcast[]) => void;
   onHitRemoteCar?: (hit: CarHitPayload) => void;
@@ -116,12 +125,15 @@ export function GrandPrixRace({
   gridSlot = 5,
   isMultiplayer = false,
   isDaily = false,
+  waitForAllPlayersReady = false,
+  loadingStatusText,
   raceSeed,
   syncedLightsOutAt = null,
   restoreState = null,
   ghostFrames,
   ghostLabel = "GHOST",
   remoteRacers = [],
+  onSceneReady,
   onLocalStateEmit,
   onHostAiEmit,
   onHitRemoteCar,
@@ -148,6 +160,8 @@ export function GrandPrixRace({
   restoreStateRef.current = restoreState;
   const ghostFramesRef = useRef<GhostFrame[] | undefined>(ghostFrames);
   ghostFramesRef.current = ghostFrames;
+  const initialLightsOutRef = useRef<number | null>(syncedLightsOutAt);
+  const sceneReadySentRef = useRef(false);
 
   const [loadProgress, setLoadProgress] = useState(0);
   const [contextLost, setContextLost] = useState(false);
@@ -199,6 +213,34 @@ export function GrandPrixRace({
     () => getPitBoxForSlot(minimapTrack, gridSlot),
     [minimapTrack, gridSlot]
   );
+
+  // Sync live server lightsOutAt WITHOUT restarting the 3D scene!
+  useEffect(() => {
+    if (syncedLightsOutAt !== null) {
+      rcRef.current?.setSyncedLightsOutAt(syncedLightsOutAt);
+    }
+  }, [syncedLightsOutAt]);
+
+  // Notify multiplayer server the instant our RAM-cached assets & 3D scene are ready
+  useEffect(() => {
+    if (!onSceneReady || sceneReadySentRef.current) return;
+    if (loadProgress >= 1) {
+      sceneReadySentRef.current = true;
+      onSceneReady();
+    }
+  }, [loadProgress, onSceneReady]);
+
+  // Safety fallback so a slow network never traps a player in LOADING forever
+  useEffect(() => {
+    if (!onSceneReady) return;
+    const t = setTimeout(() => {
+      if (!sceneReadySentRef.current) {
+        sceneReadySentRef.current = true;
+        onSceneReady();
+      }
+    }, 3500);
+    return () => clearTimeout(t);
+  }, [onSceneReady]);
 
   useEffect(() => {
     const touch = isTouchPrimaryDevice();
@@ -378,7 +420,8 @@ export function GrandPrixRace({
       totalLaps,
       mandatoryPitStops,
       "SOFT",
-      syncedLightsOutAt
+      initialLightsOutRef.current,
+      isMultiplayer && initialLightsOutRef.current === null
     );
 
     if (restoreStateRef.current) {
@@ -422,12 +465,13 @@ export function GrandPrixRace({
       if (physics.inPitLane || pitLockedRef.current || menuOpenMp || Date.now() < pitExitGhostUntil) {
         return;
       }
-      const stunSec = hit.impactSpeed > 85 ? Math.min(0.4, (hit.impactSpeed - 85) / 260) : 0;
+      if (hit.impactSpeed < 16) return;
+      const stunSec = hit.impactSpeed > 105 ? Math.min(0.32, (hit.impactSpeed - 105) / 300) : 0;
       physics.applyCollisionImpulse(hit.pushVx, hit.pushVy, hit.spinKick, stunSec);
-      if (hit.impactSpeed > 42) {
+      if (hit.impactSpeed > 65) {
         const dmg = physics.applyImpactDamage(hit.impactSpeed, hit.spinKick >= 0 ? 1 : -1);
-        impactShake = Math.min(0.85, hit.impactSpeed / 150);
-        audio.playCrashImpact(hit.impactSpeed / 200);
+        impactShake = Math.min(0.75, hit.impactSpeed / 170);
+        audio.playCrashImpact(hit.impactSpeed / 220);
         triggerImpactFlash();
         if (dmg > 0) {
           showStewardMessage(
@@ -436,8 +480,8 @@ export function GrandPrixRace({
             "red"
           );
         }
-      } else if (hit.impactSpeed > 12) {
-        audio.playCrashImpact(0.25);
+      } else if (hit.impactSpeed > 28) {
+        audio.playCrashImpact(0.18);
       }
     });
 
@@ -491,6 +535,7 @@ export function GrandPrixRace({
     let scSpeedViolationSec = 0;
     let prevScPhase: SafetyCarPhase = "NONE";
     const lastRemoteHitAt = new Map<string, number>();
+    const lastAiHitAt = new Map<string, number>();
 
     const loop = new GameLoop(
       (dt) => {
@@ -565,13 +610,18 @@ export function GrandPrixRace({
             playerGhosted
           );
           for (const col of carCollisions) {
-            if (col.impactSpeed > 42) {
+            const nowMs = Date.now();
+            const prevAiHit = lastAiHitAt.get(col.otherName) ?? 0;
+            if (nowMs - prevAiHit < 380) continue;
+            lastAiHitAt.set(col.otherName, nowMs);
+
+            if (col.impactSpeed > 65) {
               const dmg = physics.applyImpactDamage(col.impactSpeed, col.sideSign);
-              impactShake = Math.min(0.9, col.impactSpeed / 145);
-              audio.playCrashImpact(col.impactSpeed / 200);
+              impactShake = Math.min(0.75, col.impactSpeed / 170);
+              audio.playCrashImpact(col.impactSpeed / 220);
               triggerImpactFlash();
 
-              if (col.impactSpeed > 135) {
+              if (col.impactSpeed > 165) {
                 raceControl.addStewardPenalty("RC-38", `CAUSING COLLISION (${col.otherName})`, 5);
                 showStewardMessage(
                   "RACE CONTROL: +5s COLLISION PENALTY",
@@ -583,9 +633,9 @@ export function GrandPrixRace({
                   rivals.deploySafetyCar("MULTI-CAR COLLISION", surf.nearestSampleIndex);
                 }
               }
-            } else if (col.impactSpeed > 14) {
-              impactShake = Math.min(0.25, col.impactSpeed / 160);
-              audio.playCrashImpact(0.22);
+            } else if (col.impactSpeed > 28) {
+              impactShake = Math.min(0.18, col.impactSpeed / 240);
+              audio.playCrashImpact(0.18);
             }
           }
 
@@ -611,16 +661,16 @@ export function GrandPrixRace({
               );
 
               if (contact) {
-                const sep = contact.overlap + 0.25;
+                const sep = contact.overlap + 0.15;
                 physics.x += contact.nx * sep;
                 physics.y += contact.ny * sep;
 
                 const prevHit = lastRemoteHitAt.get(remote.id) ?? 0;
-                if (contact.closingSpeed > 8 && nowMs - prevHit > 220) {
+                if (contact.closingSpeed > 14 && nowMs - prevHit > 380) {
                   lastRemoteHitAt.set(remote.id, nowMs);
                   const stunSec =
-                    contact.closingSpeed > 85
-                      ? Math.min(0.4, (contact.closingSpeed - 85) / 260)
+                    contact.closingSpeed > 105
+                      ? Math.min(0.32, (contact.closingSpeed - 105) / 300)
                       : 0;
                   physics.applyCollisionImpulse(
                     contact.dvAx,
@@ -629,13 +679,13 @@ export function GrandPrixRace({
                     stunSec
                   );
 
-                  if (contact.closingSpeed > 42) {
+                  if (contact.closingSpeed > 65) {
                     const dmg = physics.applyImpactDamage(contact.closingSpeed, contact.sideSignA);
-                    impactShake = Math.min(0.9, contact.closingSpeed / 145);
-                    audio.playCrashImpact(contact.closingSpeed / 200);
+                    impactShake = Math.min(0.75, contact.closingSpeed / 170);
+                    audio.playCrashImpact(contact.closingSpeed / 220);
                     triggerImpactFlash();
 
-                    if (contact.closingSpeed > 135) {
+                    if (contact.closingSpeed > 165) {
                       raceControl.addStewardPenalty(
                         "RC-38",
                         `COLLISION (${remote.name ?? "RIVAL"})`,
@@ -647,8 +697,8 @@ export function GrandPrixRace({
                         "red"
                       );
                     }
-                  } else {
-                    audio.playCrashImpact(0.22);
+                  } else if (contact.closingSpeed > 28) {
+                    audio.playCrashImpact(0.18);
                   }
 
                   onHitRemoteCar?.({
@@ -704,11 +754,11 @@ export function GrandPrixRace({
             }
 
             if (physics.lastImpact) {
-              impactShake = Math.min(1, physics.lastImpact.impactSpeed / 110);
-              audio.playCrashImpact(physics.lastImpact.impactSpeed / 170);
+              impactShake = Math.min(0.85, physics.lastImpact.impactSpeed / 145);
+              audio.playCrashImpact(physics.lastImpact.impactSpeed / 200);
               triggerImpactFlash();
 
-              if (!isMultiplayer && !isDaily && physics.lastImpact.impactSpeed > 155) {
+              if (!isMultiplayer && !isDaily && physics.lastImpact.impactSpeed > 165) {
                 const surf = detectSurface(physics.x, physics.y, track, physics.personalPitBox);
                 rivals.deploySafetyCar("BARRIER IMPACT", surf.nearestSampleIndex);
                 showStewardMessage(
@@ -721,9 +771,11 @@ export function GrandPrixRace({
 
             const surfNow = physics.lastSurfaceQuery;
             const absSpd = Math.abs(physics.speed);
-            const cuttingCorner = Boolean(surfNow?.isCuttingInsideCorner) && absSpd > 65;
+            const nearPit = Boolean(surfNow?.inPitLane || physics.inPitLane || playerGhosted);
+            const cuttingCorner =
+              !nearPit && Boolean(surfNow?.isCuttingInsideCorner) && absSpd > 75;
 
-            if (cuttingCorner && Date.now() - lastStrikeAt > 4000) {
+            if (cuttingCorner && Date.now() - lastStrikeAt > 4500) {
               lastStrikeAt = Date.now();
               offTrackDurationSec = 0;
               raceControl.invalidateCurrentLap();
@@ -734,7 +786,7 @@ export function GrandPrixRace({
                 "Lap time deleted — do not cut inside corner apexes!",
                 "red"
               );
-            } else if (physics.surface === "GRASS" && absSpd > 65) {
+            } else if (!nearPit && physics.surface === "GRASS" && absSpd > 75) {
               offTrackDurationSec += dt;
               if (offTrackDurationSec >= 0.45 && Date.now() - lastStrikeAt > 5000) {
                 lastStrikeAt = Date.now();
@@ -908,7 +960,11 @@ export function GrandPrixRace({
           if (onHostAiEmit) {
             const aiPayload: RemoteCarBroadcast[] = rivals.cars.map((ai) => ({
               playerId: ai.id,
-              displayName: ai.retiredDNF ? `${ai.name} (OUT)` : ai.name,
+              displayName: ai.retiredDNF
+                ? `${ai.name} (OUT)`
+                : ai.finished
+                  ? `${ai.name} (FIN)`
+                  : ai.name,
               color: ai.color,
               x: ai.x,
               y: ai.y,
@@ -916,7 +972,7 @@ export function GrandPrixRace({
               speed: ai.speed,
               steerAngle: ai.steerAngle,
               braking: ai.braking,
-              lap: Math.max(1, ai.lap),
+              lap: Math.min(totalLaps, Math.max(1, ai.lap)),
               progressScore: ai.retiredDNF ? -9999 : ai.progressSamples,
               pitStopsDone: ai.pitStopsDone,
               inPit: ai.pitState !== "ON_TRACK",
@@ -962,9 +1018,13 @@ export function GrandPrixRace({
                 gapSec: 0,
                 pitStopsDone: r.pitStopsDone,
                 inPit: r.inPit,
+                finished: r.finished,
               })),
           ];
-          mergedRaw.sort((a, b) => b.progressScore - a.progressScore);
+          mergedRaw.sort((a, b) => {
+            if (Boolean(a.finished) !== Boolean(b.finished)) return a.finished ? -1 : 1;
+            return b.progressScore - a.progressScore;
+          });
           const leaderScore = mergedRaw[0]?.progressScore ?? 0;
           const standings: RaceStanding[] = mergedRaw.map((row, i) => ({
             ...row,
@@ -1215,7 +1275,6 @@ export function GrandPrixRace({
     isMultiplayer,
     isDaily,
     raceSeed,
-    syncedLightsOutAt,
     ghostLabel,
     hudStore,
     onLocalStateEmit,
@@ -1299,6 +1358,8 @@ export function GrandPrixRace({
   const toggleLine = () =>
     rendererRef.current && setRacingLineOn(rendererRef.current.toggleRacingLine());
 
+  const showBlockingLoader = waitForAllPlayersReady || loadProgress < 1;
+
   return (
     <div
       onPointerDown={handleEnterFullscreenLandscape}
@@ -1306,12 +1367,30 @@ export function GrandPrixRace({
     >
       <div ref={containerRef} className="h-full w-full" />
 
-      {loadProgress < 1 && (
-        <div className="pointer-events-none fixed inset-x-0 top-0 z-40 h-0.5 bg-zinc-900">
-          <div
-            className="h-full bg-emerald-400 transition-all duration-150"
-            style={{ width: `${Math.round(loadProgress * 100)}%` }}
-          />
+      {/* Bold High-Contrast Loading & Synced Grid Barrier Overlay */}
+      {showBlockingLoader && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-red-600 p-6 text-white">
+          <div className="w-full max-w-sm border-4 border-black bg-white p-6 text-black shadow-[8px_8px_0_#000]">
+            <p className="text-xs font-black uppercase tracking-widest text-red-600">
+              {waitForAllPlayersReady ? "Synchronizing starting grid" : "Loading circuit"}
+            </p>
+            <h2 className={`${displayFont.className} mt-1 text-3xl font-black uppercase italic`}>
+              {minimapTrack.data.name}
+            </h2>
+            <p className="mt-2 text-sm font-bold text-neutral-700">
+              {loadingStatusText ??
+                (loadProgress < 1 ? "Preparing assets in memory…" : "Ready on grid!")}
+            </p>
+            <div className="mt-4 h-4 w-full overflow-hidden border-2 border-black bg-neutral-200">
+              <div
+                className="h-full bg-yellow-300 transition-all duration-150"
+                style={{ width: `${Math.round(loadProgress * 100)}%` }}
+              />
+            </div>
+            <p className="mt-1.5 text-right font-mono text-xs font-black">
+              {Math.round(loadProgress * 100)}%
+            </p>
+          </div>
         </div>
       )}
 
@@ -1390,7 +1469,14 @@ export function GrandPrixRace({
       />
 
       <TouchControls
-        visible={touchControlsOn && !paused && !pitMenuOpen && !pitServicing && !portraitBlocked}
+        visible={
+          touchControlsOn &&
+          !showBlockingLoader &&
+          !paused &&
+          !pitMenuOpen &&
+          !pitServicing &&
+          !portraitBlocked
+        }
         previewMode={touchControlsOn && paused && !pitMenuOpen && !pitServicing && !portraitBlocked}
         config={touchConfig}
         onChange={handleTouchChange}

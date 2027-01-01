@@ -23,6 +23,9 @@ import {
 import { trackFunnel } from "@/lib/analytics";
 import { CircuitOutline } from "@/components/CircuitOutline";
 
+import { preloadRaceAssets } from "@/engine/assetCache";
+
+
 const displayFont = Saira_Semi_Condensed({
   subsets: ["latin"],
   weight: ["600", "700", "900"],
@@ -91,6 +94,10 @@ export default function HomePage() {
 
     let cancelled = false;
     const socket = getSocket();
+
+    const preset = getSavedGraphicsPreset();
+    setGraphicsPreset(preset);
+    preloadRaceAssets(preset); // Loads 3D car & textures straight into RAM while on Home!
 
     const onSocketConnect = () => {
       if (!cancelled) setServerOnline(true);
@@ -241,8 +248,8 @@ export default function HomePage() {
                 setError(null);
               }}
               className={`border-l-8 px-4 py-2.5 text-left transition-all ${focusRing} ${mode === m.id
-                  ? "border-red-600 bg-black text-white"
-                  : "border-transparent hover:bg-neutral-100"
+                ? "border-red-600 bg-black text-white"
+                : "border-transparent hover:bg-neutral-100"
                 }`}
             >
               <span className={`${displayFont.className} block text-3xl font-black uppercase italic`}>
@@ -409,8 +416,8 @@ export default function HomePage() {
                   aria-pressed={active}
                   onClick={() => setSelectedTrack(t.id)}
                   className={`border-2 px-3 py-2 text-left transition ${focusRing} ${active
-                      ? "border-black bg-yellow-300 text-black shadow-[4px_4px_0_#000]"
-                      : "border-white/70 bg-red-700/40 text-white hover:border-white hover:bg-black/25"
+                    ? "border-black bg-yellow-300 text-black shadow-[4px_4px_0_#000]"
+                    : "border-white/70 bg-red-700/40 text-white hover:border-white hover:bg-black/25"
                     }`}
                 >
                   <span className="block text-[10px] font-black uppercase opacity-75">

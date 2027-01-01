@@ -1,7 +1,7 @@
 // apps/web/src/components/TouchControls.tsx
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { TouchControlState } from "@/engine/input";
 import {
   TOUCH_SIZE_SCALE,
@@ -15,53 +15,81 @@ interface TouchControlsProps {
   onChange: (partial: Partial<TouchControlState>) => void;
 }
 
-function EdgePad({
-  label,
-  style,
-  baseClass,
-  activeClass,
-  previewMode,
-  onActiveChange,
-}: {
-  label: string;
-  style: React.CSSProperties;
-  baseClass: string;
-  activeClass: string;
-  previewMode?: boolean;
-  onActiveChange: (pressed: boolean) => void;
-}) {
-  const [pressed, setPressed] = useState(false);
+const WHEEL_DRAG_RANGE_PX = 68;
+const BOOST_SPLIT_RATIO = 0.36; // Top 36% = BOOST, Bottom 64% = larger BRAKE
 
-  const release = () => {
-    setPressed(false);
-    onActiveChange(false);
-  };
-
+function FormulaWheelSvg({ angleDeg }: { angleDeg: number }) {
   return (
-    <button
-      type="button"
-      style={style}
-      onContextMenu={(e) => e.preventDefault()}
-      onPointerDown={(e) => {
-        if (previewMode) return;
-        e.preventDefault();
-        e.currentTarget.setPointerCapture?.(e.pointerId);
-        setPressed(true);
-        onActiveChange(true);
+    <svg
+      viewBox="0 0 180 120"
+      className="h-full w-full drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]"
+      style={{
+        transform: `rotate(${angleDeg}deg)`,
+        transition: angleDeg === 0 ? "transform 90ms ease-out" : "none",
       }}
-      onPointerUp={(e) => {
-        if (previewMode) return;
-        e.preventDefault();
-        release();
-      }}
-      onPointerCancel={release}
-      onLostPointerCapture={release}
-      className={`touch-none select-none flex items-center justify-center rounded-xl border font-mono font-black transition-transform ${
-        pressed ? `${activeClass} scale-95` : baseClass
-      }`}
+      aria-hidden="true"
     >
-      {label}
-    </button>
+      {/* Left & Right Sculpted Ergonomic Grips */}
+      <path
+        d="M18 26 C8 38, 6 78, 18 96 C26 108, 42 106, 44 92 L46 34 C46 20, 28 16, 18 26 Z"
+        fill="#181b22"
+        stroke="#000000"
+        strokeWidth="4"
+      />
+      <path
+        d="M162 26 C172 38, 174 78, 162 96 C154 108, 138 106, 136 92 L134 34 C134 20, 152 16, 162 26 Z"
+        fill="#181b22"
+        stroke="#000000"
+        strokeWidth="4"
+      />
+
+      {/* Main Flat-Top / Flat-Bottom Carbon Frame */}
+      <path
+        d="M36 22 Q90 8 144 22 L148 92 Q90 108 32 92 Z"
+        fill="#111318"
+        stroke="#000000"
+        strokeWidth="4"
+        strokeLinejoin="round"
+      />
+
+      {/* Top Yellow Centering Stripe Marker */}
+      <rect x="85" y="13" width="10" height="10" rx="2" fill="#fde047" />
+
+      {/* Central Telemetry Screen */}
+      <rect x="64" y="34" width="52" height="24" rx="4" fill="#090a0d" stroke="#3f3f46" strokeWidth="2" />
+      <text
+        x="90"
+        y="50"
+        textAnchor="middle"
+        fill="#fde047"
+        fontFamily="monospace"
+        fontSize="11"
+        fontWeight="900"
+      >
+        APEX
+      </text>
+
+      {/* Shift LED Strip */}
+      <circle cx="72" cy="27" r="2.6" fill="#22c55e" />
+      <circle cx="81" cy="27" r="2.6" fill="#22c55e" />
+      <circle cx="90" cy="27" r="2.6" fill="#fde047" />
+      <circle cx="99" cy="27" r="2.6" fill="#ef4444" />
+      <circle cx="108" cy="27" r="2.6" fill="#ef4444" />
+
+      {/* Rotary Dials & Tactile Buttons */}
+      <circle cx="58" cy="70" r="6" fill="#ef4444" stroke="#000" strokeWidth="2" />
+      <circle cx="122" cy="70" r="6" fill="#38bdf8" stroke="#000" strokeWidth="2" />
+      <circle cx="78" cy="80" r="7" fill="#27272a" stroke="#71717a" strokeWidth="2" />
+      <circle cx="102" cy="80" r="7" fill="#27272a" stroke="#71717a" strokeWidth="2" />
+
+      {/* Rubber Grip Texture Ribs */}
+      <line x1="18" y1="45" x2="34" y2="45" stroke="#52525b" strokeWidth="2.5" strokeLinecap="round" />
+      <line x1="16" y1="58" x2="34" y2="58" stroke="#52525b" strokeWidth="2.5" strokeLinecap="round" />
+      <line x1="18" y1="71" x2="34" y2="71" stroke="#52525b" strokeWidth="2.5" strokeLinecap="round" />
+      <line x1="146" y1="45" x2="162" y2="45" stroke="#52525b" strokeWidth="2.5" strokeLinecap="round" />
+      <line x1="146" y1="58" x2="164" y2="58" stroke="#52525b" strokeWidth="2.5" strokeLinecap="round" />
+      <line x1="146" y1="71" x2="162" y2="71" stroke="#52525b" strokeWidth="2.5" strokeLinecap="round" />
+    </svg>
   );
 }
 
@@ -71,89 +99,191 @@ export function TouchControls({
   config,
   onChange,
 }: TouchControlsProps) {
+  const [steerValue, setSteerValue] = useState(0);
+  const [brakeActive, setBrakeActive] = useState(false);
+  const [boostActive, setBoostActive] = useState(false);
+
+  const steerPointerIdRef = useRef<number | null>(null);
+  const steerStartXRef = useRef<number>(0);
+
+  const padRef = useRef<HTMLDivElement | null>(null);
+  const padPointersRef = useRef<Map<number, "BOOST" | "BRAKE">>(new Map());
+
+  const emitPedalState = useCallback(() => {
+    let hasBrake = false;
+    let hasBoost = false;
+    for (const zone of padPointersRef.current.values()) {
+      if (zone === "BRAKE") hasBrake = true;
+      else if (zone === "BOOST") hasBoost = true;
+    }
+
+    // Strict spec: brake ALWAYS wins over boost; auto gas is ON whenever running and not braking!
+    const brake = hasBrake;
+    const ersBoost = !brake && config.showErs && hasBoost;
+    const throttle = visible && !previewMode && !brake;
+
+    setBrakeActive(brake);
+    setBoostActive(ersBoost);
+    onChange({ throttle, brake, ersBoost });
+  }, [visible, previewMode, config.showErs, onChange]);
+
+  // Reset cleanly whenever hidden, paused, in pit stop, or preview mode
   useEffect(() => {
     if (!visible || previewMode) {
+      steerPointerIdRef.current = null;
+      padPointersRef.current.clear();
+      setSteerValue(0);
+      setBrakeActive(false);
+      setBoostActive(false);
       onChange({
         steerLeft: false,
         steerRight: false,
+        analogSteer: undefined,
         throttle: false,
         brake: false,
         ersBoost: false,
       });
+      return;
     }
-  }, [visible, previewMode, onChange]);
+
+    // Engage auto-gas cleanly once visible (race running & not paused/pit)
+    emitPedalState();
+  }, [visible, previewMode, emitPedalState, onChange]);
 
   if (!visible && !previewMode) return null;
 
   const scale = TOUCH_SIZE_SCALE[config.size];
-  const steerSize = Math.round(64 * scale);
-  const pedalW = Math.round(62 * scale);
-  const brakeH = Math.round(64 * scale);
-  const gasH = Math.round(74 * scale); // Slightly taller for easier thumb feel
-  const ersW = Math.round(72 * scale);
-  const ersH = Math.round(38 * scale);
+  const wheelW = Math.round(168 * scale);
+  const wheelH = Math.round(112 * scale);
+  const padW = Math.round(92 * scale);
+  const padH = Math.round(176 * scale);
   const alpha = Math.max(0.3, Math.min(0.95, config.opacity / 100));
 
-  const steerGroup = (
-    <div className="flex items-end" style={{ gap: `${config.gap}px` }}>
-      <EdgePad
-        label="◀"
-        previewMode={previewMode}
-        style={{ width: `${steerSize}px`, height: `${steerSize}px`, fontSize: `${Math.round(20 * scale)}px` }}
-        baseClass="border-white/30 bg-black/40 text-white"
-        activeClass="border-sky-400 bg-sky-500/55 text-white"
-        onActiveChange={(v) => onChange({ steerLeft: v })}
-      />
-      <EdgePad
-        label="▶"
-        previewMode={previewMode}
-        style={{ width: `${steerSize}px`, height: `${steerSize}px`, fontSize: `${Math.round(20 * scale)}px` }}
-        baseClass="border-white/30 bg-black/40 text-white"
-        activeClass="border-sky-400 bg-sky-500/55 text-white"
-        onActiveChange={(v) => onChange({ steerRight: v })}
-      />
+  const updateSteerFromX = (clientX: number) => {
+    const dx = clientX - steerStartXRef.current;
+    const norm = Math.max(-1, Math.min(1, dx / (WHEEL_DRAG_RANGE_PX * scale)));
+    setSteerValue(norm);
+    onChange({
+      analogSteer: norm,
+      steerLeft: norm < -0.05,
+      steerRight: norm > 0.05,
+    });
+  };
+
+  const releaseSteer = () => {
+    steerPointerIdRef.current = null;
+    setSteerValue(0);
+    onChange({
+      analogSteer: 0,
+      steerLeft: false,
+      steerRight: false,
+    });
+  };
+
+  const classifyPadZone = (clientY: number): "BOOST" | "BRAKE" => {
+    const rect = padRef.current?.getBoundingClientRect();
+    if (!rect || !config.showErs) return "BRAKE";
+    const relY = (clientY - rect.top) / Math.max(1, rect.height);
+    return relY < BOOST_SPLIT_RATIO ? "BOOST" : "BRAKE";
+  };
+
+  const handlePadDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (previewMode) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    padPointersRef.current.set(e.pointerId, classifyPadZone(e.clientY));
+    emitPedalState();
+  };
+
+  const handlePadMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (previewMode || !padPointersRef.current.has(e.pointerId)) return;
+    const nextZone = classifyPadZone(e.clientY);
+    if (padPointersRef.current.get(e.pointerId) !== nextZone) {
+      padPointersRef.current.set(e.pointerId, nextZone);
+      emitPedalState();
+    }
+  };
+
+  const handlePadUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!padPointersRef.current.has(e.pointerId)) return;
+    padPointersRef.current.delete(e.pointerId);
+    emitPedalState();
+  };
+
+  const wheelControl = (
+    <div
+      role="slider"
+      aria-label="Formula steering wheel"
+      aria-valuemin={-100}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(steerValue * 100)}
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        if (previewMode) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        steerPointerIdRef.current = e.pointerId;
+        steerStartXRef.current = e.clientX;
+      }}
+      onPointerMove={(e) => {
+        if (previewMode || steerPointerIdRef.current !== e.pointerId) return;
+        updateSteerFromX(e.clientX);
+      }}
+      onPointerUp={(e) => {
+        if (steerPointerIdRef.current !== e.pointerId) return;
+        releaseSteer();
+      }}
+      onPointerCancel={releaseSteer}
+      onLostPointerCapture={releaseSteer}
+      style={{ width: `${wheelW}px`, height: `${wheelH}px` }}
+      className="touch-none select-none flex items-center justify-center"
+    >
+      <FormulaWheelSvg angleDeg={steerValue * 72} />
     </div>
   );
 
-  const pedalGroup = (
+  const tallPadControl = (
     <div
-      className={`flex flex-col ${config.layout === "SWAP" ? "items-start" : "items-end"}`}
-      style={{ gap: `${Math.max(6, config.gap - 2)}px` }}
+      ref={padRef}
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={handlePadDown}
+      onPointerMove={handlePadMove}
+      onPointerUp={handlePadUp}
+      onPointerCancel={handlePadUp}
+      onLostPointerCapture={handlePadUp}
+      style={{ width: `${padW}px`, height: `${padH}px` }}
+      className="touch-none select-none flex flex-col overflow-hidden rounded-2xl border-2 border-black shadow-[4px_4px_0_rgba(0,0,0,0.6)]"
     >
       {config.showErs && (
-        <EdgePad
-          label="ERS"
-          previewMode={previewMode}
-          style={{ width: `${ersW}px`, height: `${ersH}px`, fontSize: `${Math.round(11 * scale)}px` }}
-          baseClass="border-sky-400/55 bg-sky-500/25 text-sky-200"
-          activeClass="border-sky-300 bg-sky-400/75 text-zinc-950"
-          onActiveChange={(v) => onChange({ ersBoost: v })}
-        />
+        <div
+          style={{ height: `${BOOST_SPLIT_RATIO * 100}%` }}
+          className={`flex flex-col items-center justify-center border-b-2 border-black font-mono font-black transition-colors ${boostActive
+              ? "bg-yellow-300 text-black"
+              : "bg-sky-500/45 text-white"
+            }`}
+        >
+          <span className="text-xs leading-none tracking-wider">▲</span>
+          <span className="mt-0.5 text-xs tracking-widest">BOOST</span>
+        </div>
       )}
 
-      <div className="flex items-end" style={{ gap: `${config.gap}px` }}>
-        <EdgePad
-          label="BRK"
-          previewMode={previewMode}
-          style={{ width: `${pedalW}px`, height: `${brakeH}px`, fontSize: `${Math.round(11 * scale)}px` }}
-          baseClass="border-red-500/55 bg-red-600/30 text-red-100"
-          activeClass="border-red-400 bg-red-600/80 text-white"
-          onActiveChange={(v) => onChange({ brake: v })}
-        />
-        <EdgePad
-          label="GAS"
-          previewMode={previewMode}
-          style={{ width: `${pedalW}px`, height: `${gasH}px`, fontSize: `${Math.round(12 * scale)}px` }}
-          baseClass="border-emerald-400/60 bg-emerald-500/30 text-emerald-100"
-          activeClass="border-emerald-300 bg-emerald-500/85 text-zinc-950"
-          onActiveChange={(v) => onChange({ throttle: v })}
-        />
+      <div
+        style={{ height: config.showErs ? `${(1 - BOOST_SPLIT_RATIO) * 100}%` : "100%" }}
+        className={`flex flex-col items-center justify-center font-mono font-black transition-colors ${brakeActive
+            ? "bg-red-600 text-white"
+            : "bg-red-600/38 text-red-100"
+          }`}
+      >
+        <span className="text-sm tracking-widest">BRAKE</span>
+        <span className="mt-1 text-[9px] font-bold uppercase opacity-75">
+          Hold: Rev
+        </span>
       </div>
     </div>
   );
 
-  const leftCluster = config.layout === "SWAP" ? pedalGroup : steerGroup;
-  const rightCluster = config.layout === "SWAP" ? steerGroup : pedalGroup;
+  const leftCluster = config.layout === "SWAP" ? tallPadControl : wheelControl;
+  const rightCluster = config.layout === "SWAP" ? wheelControl : tallPadControl;
 
   return (
     <div

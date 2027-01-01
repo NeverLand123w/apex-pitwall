@@ -65,6 +65,7 @@ export interface ClientToServerEvents {
   "race:update": (snapshot: CarNetSnapshot) => void;
   "race:aiUpdate": (aiCars: RemoteCarBroadcast[]) => void;
   "race:hit": (hit: CarHitPayload) => void;
+  "race:ready": (payload: { code: string; playerId: string }) => void;
   "race:lapComplete": (
     report: LapCompleteReport,
     cb?: (res: SimpleAck) => void

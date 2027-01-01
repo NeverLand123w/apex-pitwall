@@ -16,6 +16,8 @@ export interface TouchControlState {
   brake: boolean;
   steerLeft: boolean;
   steerRight: boolean;
+  /** True analog wheel drag value (-1 left .. +1 right) */
+  analogSteer?: number;
   ersBoost: boolean;
 }
 
@@ -52,6 +54,7 @@ export class InputManager {
     brake: false,
     steerLeft: false,
     steerRight: false,
+    analogSteer: undefined,
     ersBoost: false,
   };
   private bindings: KeyBindings;
@@ -89,6 +92,7 @@ export class InputManager {
       brake: false,
       steerLeft: false,
       steerRight: false,
+      analogSteer: undefined,
       ersBoost: false,
     };
   }
@@ -117,39 +121,59 @@ export class InputManager {
   }
 
   getInput(): DriverInput {
-    const kbThrottle = this.isAnyPressed(this.bindings.throttle) || this.touch.throttle;
-    const kbBrake = this.isAnyPressed(this.bindings.brake) || this.touch.brake;
-    const kbLeft = this.isAnyPressed(this.bindings.steerLeft) || this.touch.steerLeft;
-    const kbRight = this.isAnyPressed(this.bindings.steerRight) || this.touch.steerRight;
-    const kbErs = this.isAnyPressed(this.bindings.ersBoost) || this.touch.ersBoost;
+    const kbThrottle = this.isAnyPressed(this.bindings.throttle);
+    const kbBrake = this.isAnyPressed(this.bindings.brake);
+    const kbLeft = this.isAnyPressed(this.bindings.steerLeft);
+    const kbRight = this.isAnyPressed(this.bindings.steerRight);
+    const kbErs = this.isAnyPressed(this.bindings.ersBoost);
     const kbPit = this.isAnyPressed(this.bindings.pitRequest);
+
+    const kbSteer = (kbRight ? 1 : 0) - (kbLeft ? 1 : 0);
+    const touchSteer = this.touch.analogSteer;
+
+    const brake = kbBrake || this.touch.brake;
+    // Brake always wins over BOOST
+    const ersBoost = !brake && (kbErs || this.touch.ersBoost);
+    const throttle = !brake && (kbThrottle || this.touch.throttle);
 
     const gp = this.pollGamepad();
     if (!gp) {
+      if (kbSteer === 0 && touchSteer !== undefined) {
+        return {
+          throttle,
+          brake,
+          steerLeft: touchSteer < -0.05,
+          steerRight: touchSteer > 0.05,
+          analogSteer: touchSteer,
+          ersBoost,
+          pitRequest: kbPit,
+        };
+      }
       return {
-        throttle: kbThrottle,
-        brake: kbBrake,
-        steerLeft: kbLeft,
-        steerRight: kbRight,
-        ersBoost: kbErs,
+        throttle,
+        brake,
+        steerLeft: kbLeft || this.touch.steerLeft,
+        steerRight: kbRight || this.touch.steerRight,
+        ersBoost,
         pitRequest: kbPit,
       };
     }
 
-    const kbSteer = (kbRight ? 1 : 0) - (kbLeft ? 1 : 0);
-    const analogSteer = kbSteer !== 0 ? kbSteer : gp.steer;
-    const analogThrottle = kbThrottle ? 1 : gp.throttle;
-    const analogBrake = kbBrake ? 1 : gp.brake;
+    const analogSteer =
+      kbSteer !== 0 ? kbSteer : touchSteer !== undefined ? touchSteer : gp.steer;
+    const analogThrottle = brake ? 0 : throttle ? 1 : gp.throttle;
+    const analogBrake = brake ? 1 : gp.brake;
+    const finalBrake = analogBrake > 0.08;
 
     return {
-      throttle: analogThrottle > 0.08,
-      brake: analogBrake > 0.08,
+      throttle: !finalBrake && analogThrottle > 0.08,
+      brake: finalBrake,
       steerLeft: analogSteer < -0.05,
       steerRight: analogSteer > 0.05,
       analogSteer,
       analogThrottle,
       analogBrake,
-      ersBoost: kbErs || gp.ers,
+      ersBoost: !finalBrake && (ersBoost || gp.ers),
       pitRequest: kbPit,
     };
   }

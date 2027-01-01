@@ -37,6 +37,8 @@ interface InternalRoom {
   disconnectTimers: Map<string, ReturnType<typeof setTimeout>>;
   lastSnapshotByPlayer: Map<string, { snap: CarNetSnapshot; at: number }>;
   ledgerByPlayer: Map<string, PlayerRaceLedger>;
+  readyPlayerIds: Set<string>;
+  loadingTimeout: ReturnType<typeof setTimeout> | null;
 }
 
 function defaultSettings(): RaceLobbySettings {
@@ -83,6 +85,7 @@ function snapshotState(internal: InternalRoom): RaceRoomState {
     internal.state.settings,
     internal.state.players.length
   );
+  internal.state.readyPlayerIds = [...internal.readyPlayerIds];
   internal.state.serverTime = Date.now();
   return internal.state;
 }
@@ -106,6 +109,7 @@ export class RoomManager {
       status: "LOBBY",
       settings,
       effectiveAiCount: computeEffectiveAiCount(settings, 1),
+      readyPlayerIds: [],
       raceSeed: null,
       lightsOutAt: null,
       serverTime: Date.now(),
@@ -129,6 +133,8 @@ export class RoomManager {
       disconnectTimers: new Map(),
       lastSnapshotByPlayer: new Map(),
       ledgerByPlayer: new Map(),
+      readyPlayerIds: new Set(),
+      loadingTimeout: null,
     };
 
     this.rooms.set(code, internal);
@@ -144,12 +150,12 @@ export class RoomManager {
     reconnectToken?: string
   ):
     | {
-      ok: true;
-      room: RaceRoomState;
-      reconnectToken: string;
-      reconnected: boolean;
-      restoreState: CarNetSnapshot | null;
-    }
+        ok: true;
+        room: RaceRoomState;
+        reconnectToken: string;
+        reconnected: boolean;
+        restoreState: CarNetSnapshot | null;
+      }
     | { ok: false; error: string } {
     const code = rawCode.toUpperCase();
     const internal = this.rooms.get(code);
@@ -161,11 +167,6 @@ export class RoomManager {
       const isSameSocket = currentOwnerSocket === socketId;
       const expectedToken = internal.reconnectTokenByPlayerId.get(playerId);
       const tokenMatches = Boolean(expectedToken && safeTokenMatch(expectedToken, reconnectToken));
-
-      // Allow if:
-      // 1) Same live WebSocket (e.g. navigating from "/" -> "/room/[code]" right after create)
-      // 2) Valid reconnect token (e.g. F5 refresh or Wi-Fi drop reconnect)
-      // 3) Seat is currently disconnected and no wrong token was supplied
       const providedWrongToken = Boolean(reconnectToken && expectedToken && !tokenMatches);
       const authorized = isSameSocket || tokenMatches || (!existing.connected && !providedWrongToken);
 
@@ -214,7 +215,7 @@ export class RoomManager {
       };
     }
 
-    if (internal.state.status === "RACING") {
+    if (internal.state.status !== "LOBBY") {
       return { ok: false, error: `Race in room ${code} already started` };
     }
 
@@ -311,29 +312,15 @@ export class RoomManager {
     return { ok: true, room: snapshotState(auth.internal) };
   }
 
-  startRace(
-    socketId: string,
-    code: string,
-    playerId: string
-  ): { ok: true; room: RaceRoomState } | { ok: false; error: string } {
-    const auth = this.assertMember(socketId, code, playerId);
-    if (!auth.ok) return auth;
-    const { internal } = auth;
-
-    if (internal.state.hostId !== playerId) {
-      return { ok: false, error: "Only the host can start the race" };
+  private beginLightsOutCountdown(internal: InternalRoom): void {
+    if (internal.loadingTimeout) {
+      clearTimeout(internal.loadingTimeout);
+      internal.loadingTimeout = null;
     }
-
-    internal.state.players.forEach((p, idx) => {
-      p.gridSlot = idx;
-    });
-
     const now = Date.now();
     const lightsOutAt = now + 4600;
     internal.state.status = "RACING";
-    internal.state.raceSeed = Math.floor(Math.random() * 999_999) + 1;
     internal.state.lightsOutAt = lightsOutAt;
-    internal.lastSnapshotByPlayer.clear();
     internal.ledgerByPlayer.clear();
 
     for (const p of internal.state.players) {
@@ -345,8 +332,72 @@ export class RoomManager {
         lastPitAt: 0,
       });
     }
+  }
+
+  startRace(
+    socketId: string,
+    code: string,
+    playerId: string,
+    onLoadingTimeout: (room: RaceRoomState) => void
+  ): { ok: true; room: RaceRoomState } | { ok: false; error: string } {
+    const auth = this.assertMember(socketId, code, playerId);
+    if (!auth.ok) return auth;
+    const { internal } = auth;
+
+    if (internal.state.hostId !== playerId) {
+      return { ok: false, error: "Only the host can start the race" };
+    }
+
+    if (internal.loadingTimeout) {
+      clearTimeout(internal.loadingTimeout);
+      internal.loadingTimeout = null;
+    }
+
+    internal.state.players.forEach((p, idx) => {
+      p.gridSlot = idx;
+    });
+
+    internal.state.status = "LOADING";
+    internal.state.raceSeed = Math.floor(Math.random() * 999_999) + 1;
+    internal.state.lightsOutAt = null;
+    internal.readyPlayerIds.clear();
+    internal.lastSnapshotByPlayer.clear();
+    internal.ledgerByPlayer.clear();
+
+    // 15s safety fallback so one frozen/disconnected device never blocks everyone forever
+    internal.loadingTimeout = setTimeout(() => {
+      if (internal.state.status !== "LOADING") return;
+      this.beginLightsOutCountdown(internal);
+      onLoadingTimeout(snapshotState(internal));
+    }, 15_000);
 
     return { ok: true, room: snapshotState(internal) };
+  }
+
+  markPlayerSceneReady(
+    socketId: string,
+    code: string,
+    playerId: string
+  ): { ok: true; room: RaceRoomState; allReady: boolean } | { ok: false; error: string } {
+    const auth = this.assertMember(socketId, code, playerId);
+    if (!auth.ok) return auth;
+    const { internal } = auth;
+
+    if (internal.state.status !== "LOADING") {
+      return { ok: true, room: snapshotState(internal), allReady: false };
+    }
+
+    internal.readyPlayerIds.add(playerId);
+    const connectedPlayers = internal.state.players.filter((p) => p.connected);
+    const allReady =
+      connectedPlayers.length > 0 &&
+      connectedPlayers.every((p) => internal.readyPlayerIds.has(p.id));
+
+    if (allReady) {
+      this.beginLightsOutCountdown(internal);
+    }
+
+    return { ok: true, room: snapshotState(internal), allReady };
   }
 
   returnToLobby(
@@ -362,9 +413,15 @@ export class RoomManager {
       return { ok: false, error: "Only the host can return to lobby" };
     }
 
+    if (internal.loadingTimeout) {
+      clearTimeout(internal.loadingTimeout);
+      internal.loadingTimeout = null;
+    }
+
     internal.state.status = "LOBBY";
     internal.state.raceSeed = null;
     internal.state.lightsOutAt = null;
+    internal.readyPlayerIds.clear();
     internal.lastSnapshotByPlayer.clear();
     internal.ledgerByPlayer.clear();
     return { ok: true, room: snapshotState(internal) };
@@ -464,8 +521,13 @@ export class RoomManager {
       internal.reconnectTokenByPlayerId.delete(ref.playerId);
       internal.lastSnapshotByPlayer.delete(ref.playerId);
       internal.ledgerByPlayer.delete(ref.playerId);
+      internal.readyPlayerIds.delete(ref.playerId);
 
       if (internal.state.players.length === 0) {
+        if (internal.loadingTimeout) {
+          clearTimeout(internal.loadingTimeout);
+          internal.loadingTimeout = null;
+        }
         this.rooms.delete(ref.code);
         onExpired(ref.code, null, player.displayName);
       } else {

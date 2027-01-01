@@ -120,10 +120,11 @@ export interface RacerLobbyPlayer {
 export interface RaceRoomState {
   code: string;
   hostId: string;
-  status: "LOBBY" | "RACING";
+  status: "LOBBY" | "LOADING" | "RACING";
   settings: RaceLobbySettings;
   players: RacerLobbyPlayer[];
   effectiveAiCount: number;
+  readyPlayerIds?: string[];
   raceSeed: number | null;
   lightsOutAt: number | null;
   serverTime: number;
