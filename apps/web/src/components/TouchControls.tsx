@@ -15,81 +15,21 @@ interface TouchControlsProps {
   onChange: (partial: Partial<TouchControlState>) => void;
 }
 
-const WHEEL_DRAG_RANGE_PX = 68;
 const BOOST_SPLIT_RATIO = 0.36; // Top 36% = BOOST, Bottom 64% = larger BRAKE
 
-function FormulaWheelSvg({ angleDeg }: { angleDeg: number }) {
+type SteerDir = "LEFT" | "RIGHT";
+
+function SteerArrow({ dir, active }: { dir: SteerDir; active: boolean }) {
   return (
-    <svg
-      viewBox="0 0 180 120"
-      className="h-full w-full drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]"
-      style={{
-        transform: `rotate(${angleDeg}deg)`,
-        transition: angleDeg === 0 ? "transform 90ms ease-out" : "none",
-      }}
-      aria-hidden="true"
+    <div
+      className={`flex h-full flex-1 items-center justify-center rounded-2xl border-2 border-black shadow-[4px_4px_0_rgba(0,0,0,0.6)] ${
+        active ? "bg-yellow-300 text-black" : "bg-zinc-900/80 text-white"
+      }`}
     >
-      {/* Left & Right Sculpted Ergonomic Grips */}
-      <path
-        d="M18 26 C8 38, 6 78, 18 96 C26 108, 42 106, 44 92 L46 34 C46 20, 28 16, 18 26 Z"
-        fill="#181b22"
-        stroke="#000000"
-        strokeWidth="4"
-      />
-      <path
-        d="M162 26 C172 38, 174 78, 162 96 C154 108, 138 106, 136 92 L134 34 C134 20, 152 16, 162 26 Z"
-        fill="#181b22"
-        stroke="#000000"
-        strokeWidth="4"
-      />
-
-      {/* Main Flat-Top / Flat-Bottom Carbon Frame */}
-      <path
-        d="M36 22 Q90 8 144 22 L148 92 Q90 108 32 92 Z"
-        fill="#111318"
-        stroke="#000000"
-        strokeWidth="4"
-        strokeLinejoin="round"
-      />
-
-      {/* Top Yellow Centering Stripe Marker */}
-      <rect x="85" y="13" width="10" height="10" rx="2" fill="#fde047" />
-
-      {/* Central Telemetry Screen */}
-      <rect x="64" y="34" width="52" height="24" rx="4" fill="#090a0d" stroke="#3f3f46" strokeWidth="2" />
-      <text
-        x="90"
-        y="50"
-        textAnchor="middle"
-        fill="#fde047"
-        fontFamily="monospace"
-        fontSize="11"
-        fontWeight="900"
-      >
-        APEX
-      </text>
-
-      {/* Shift LED Strip */}
-      <circle cx="72" cy="27" r="2.6" fill="#22c55e" />
-      <circle cx="81" cy="27" r="2.6" fill="#22c55e" />
-      <circle cx="90" cy="27" r="2.6" fill="#fde047" />
-      <circle cx="99" cy="27" r="2.6" fill="#ef4444" />
-      <circle cx="108" cy="27" r="2.6" fill="#ef4444" />
-
-      {/* Rotary Dials & Tactile Buttons */}
-      <circle cx="58" cy="70" r="6" fill="#ef4444" stroke="#000" strokeWidth="2" />
-      <circle cx="122" cy="70" r="6" fill="#38bdf8" stroke="#000" strokeWidth="2" />
-      <circle cx="78" cy="80" r="7" fill="#27272a" stroke="#71717a" strokeWidth="2" />
-      <circle cx="102" cy="80" r="7" fill="#27272a" stroke="#71717a" strokeWidth="2" />
-
-      {/* Rubber Grip Texture Ribs */}
-      <line x1="18" y1="45" x2="34" y2="45" stroke="#52525b" strokeWidth="2.5" strokeLinecap="round" />
-      <line x1="16" y1="58" x2="34" y2="58" stroke="#52525b" strokeWidth="2.5" strokeLinecap="round" />
-      <line x1="18" y1="71" x2="34" y2="71" stroke="#52525b" strokeWidth="2.5" strokeLinecap="round" />
-      <line x1="146" y1="45" x2="162" y2="45" stroke="#52525b" strokeWidth="2.5" strokeLinecap="round" />
-      <line x1="146" y1="58" x2="164" y2="58" stroke="#52525b" strokeWidth="2.5" strokeLinecap="round" />
-      <line x1="146" y1="71" x2="162" y2="71" stroke="#52525b" strokeWidth="2.5" strokeLinecap="round" />
-    </svg>
+      <svg viewBox="0 0 24 24" className="h-1/2 w-1/2" fill="currentColor" aria-hidden="true">
+        <path d={dir === "LEFT" ? "M17 3 5 12l12 9Z" : "M7 3l12 9-12 9Z"} />
+      </svg>
+    </div>
   );
 }
 
@@ -99,12 +39,12 @@ export function TouchControls({
   config,
   onChange,
 }: TouchControlsProps) {
-  const [steerValue, setSteerValue] = useState(0);
+  const [steerDir, setSteerDir] = useState<SteerDir | null>(null);
   const [brakeActive, setBrakeActive] = useState(false);
   const [boostActive, setBoostActive] = useState(false);
 
-  const steerPointerIdRef = useRef<number | null>(null);
-  const steerStartXRef = useRef<number>(0);
+  // Insertion order matters: the most recently pressed thumb wins.
+  const steerPointersRef = useRef<Map<number, SteerDir>>(new Map());
 
   const padRef = useRef<HTMLDivElement | null>(null);
   const padPointersRef = useRef<Map<number, "BOOST" | "BRAKE">>(new Map());
@@ -130,9 +70,9 @@ export function TouchControls({
   // Reset cleanly whenever hidden, paused, in pit stop, or preview mode
   useEffect(() => {
     if (!visible || previewMode) {
-      steerPointerIdRef.current = null;
+      steerPointersRef.current.clear();
       padPointersRef.current.clear();
-      setSteerValue(0);
+      setSteerDir(null);
       setBrakeActive(false);
       setBoostActive(false);
       onChange({
@@ -153,31 +93,50 @@ export function TouchControls({
   if (!visible && !previewMode) return null;
 
   const scale = TOUCH_SIZE_SCALE[config.size];
-  const wheelW = Math.round(168 * scale);
-  const wheelH = Math.round(112 * scale);
+  const steerW = Math.round(196 * scale);
+  const steerH = Math.round(112 * scale);
   const padW = Math.round(92 * scale);
   const padH = Math.round(176 * scale);
   const alpha = Math.max(0.3, Math.min(0.95, config.opacity / 100));
 
-  const updateSteerFromX = (clientX: number) => {
-    const dx = clientX - steerStartXRef.current;
-    const norm = Math.max(-1, Math.min(1, dx / (WHEEL_DRAG_RANGE_PX * scale)));
-    setSteerValue(norm);
+  // Digital steering, same signals as the keyboard arrows.
+  const emitSteerState = () => {
+    const dir = Array.from(steerPointersRef.current.values()).pop() ?? null;
+    setSteerDir(dir);
     onChange({
-      analogSteer: norm,
-      steerLeft: norm < -0.05,
-      steerRight: norm > 0.05,
+      analogSteer: undefined,
+      steerLeft: dir === "LEFT",
+      steerRight: dir === "RIGHT",
     });
   };
 
-  const releaseSteer = () => {
-    steerPointerIdRef.current = null;
-    setSteerValue(0);
-    onChange({
-      analogSteer: 0,
-      steerLeft: false,
-      steerRight: false,
-    });
+  // One touch surface split down the middle, so a thumb can roll from
+  // left to right without lifting.
+  const classifySteer = (e: React.PointerEvent<HTMLDivElement>): SteerDir => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return e.clientX < rect.left + rect.width / 2 ? "LEFT" : "RIGHT";
+  };
+
+  const handleSteerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (previewMode) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    steerPointersRef.current.set(e.pointerId, classifySteer(e));
+    emitSteerState();
+  };
+
+  const handleSteerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (previewMode || !steerPointersRef.current.has(e.pointerId)) return;
+    const next = classifySteer(e);
+    if (steerPointersRef.current.get(e.pointerId) !== next) {
+      steerPointersRef.current.set(e.pointerId, next);
+      emitSteerState();
+    }
+  };
+
+  const handleSteerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!steerPointersRef.current.delete(e.pointerId)) return;
+    emitSteerState();
   };
 
   const classifyPadZone = (clientY: number): "BOOST" | "BRAKE" => {
@@ -210,35 +169,21 @@ export function TouchControls({
     emitPedalState();
   };
 
-  const wheelControl = (
+  const steerControl = (
     <div
-      role="slider"
-      aria-label="Formula steering wheel"
-      aria-valuemin={-100}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(steerValue * 100)}
+      role="group"
+      aria-label="Steering buttons"
       onContextMenu={(e) => e.preventDefault()}
-      onPointerDown={(e) => {
-        if (previewMode) return;
-        e.preventDefault();
-        e.currentTarget.setPointerCapture?.(e.pointerId);
-        steerPointerIdRef.current = e.pointerId;
-        steerStartXRef.current = e.clientX;
-      }}
-      onPointerMove={(e) => {
-        if (previewMode || steerPointerIdRef.current !== e.pointerId) return;
-        updateSteerFromX(e.clientX);
-      }}
-      onPointerUp={(e) => {
-        if (steerPointerIdRef.current !== e.pointerId) return;
-        releaseSteer();
-      }}
-      onPointerCancel={releaseSteer}
-      onLostPointerCapture={releaseSteer}
-      style={{ width: `${wheelW}px`, height: `${wheelH}px` }}
-      className="touch-none select-none flex items-center justify-center"
+      onPointerDown={handleSteerDown}
+      onPointerMove={handleSteerMove}
+      onPointerUp={handleSteerUp}
+      onPointerCancel={handleSteerUp}
+      onLostPointerCapture={handleSteerUp}
+      style={{ width: `${steerW}px`, height: `${steerH}px`, WebkitTouchCallout: "none" }}
+      className="flex touch-none select-none gap-2"
     >
-      <FormulaWheelSvg angleDeg={steerValue * 72} />
+      <SteerArrow dir="LEFT" active={steerDir === "LEFT"} />
+      <SteerArrow dir="RIGHT" active={steerDir === "RIGHT"} />
     </div>
   );
 
@@ -282,8 +227,8 @@ export function TouchControls({
     </div>
   );
 
-  const leftCluster = config.layout === "SWAP" ? tallPadControl : wheelControl;
-  const rightCluster = config.layout === "SWAP" ? wheelControl : tallPadControl;
+  const leftCluster = config.layout === "SWAP" ? tallPadControl : steerControl;
+  const rightCluster = config.layout === "SWAP" ? steerControl : tallPadControl;
 
   return (
     <div
